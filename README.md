@@ -8,7 +8,7 @@ Primeira versão: **Instagram** e **Facebook** (via API da Meta).
 - [x] Base do projeto (Next.js + TypeScript + Tailwind + Prisma/PostgreSQL)
 - [x] Login por e-mail e senha, sessão em cookie assinado
 - [x] Marcas (cada marca agrupa contas sociais; vários usuários por marca)
-- [ ] Conectar Instagram e Facebook (OAuth da Meta)
+- [x] Conectar Instagram e Facebook (OAuth da Meta, tokens criptografados)
 - [ ] Editor de post com mídia e prévia por rede
 - [ ] Calendário com rascunhos e agendamento
 - [ ] Worker de publicação (fila de jobs)

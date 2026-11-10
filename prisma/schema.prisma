@@ -57,7 +57,7 @@ model SocialAccount {
   externalId     String
   name           String
   avatarUrl      String?
-  accessToken    String // criptografar em repouso antes de produção
+  accessToken    String // criptografado (AES-256-GCM), ver src/lib/crypto.ts
   tokenExpiresAt DateTime?
   createdAt      DateTime        @default(now())
   brand          Brand           @relation(fields: [brandId], references: [id], onDelete: Cascade)
