@@ -1,0 +1,146 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  name         String?
+  passwordHash String
+  createdAt    DateTime     @default(now())
+  memberships  Membership[]
+}
+
+// Uma "marca" agrupa as contas sociais de um cliente/projeto.
+model Brand {
+  id          String          @id @default(cuid())
+  name        String
+  timezone    String          @default("America/Sao_Paulo")
+  createdAt   DateTime        @default(now())
+  memberships Membership[]
+  accounts    SocialAccount[]
+  posts       Post[]
+}
+
+enum Role {
+  OWNER
+  EDITOR
+  VIEWER
+}
+
+model Membership {
+  id      String @id @default(cuid())
+  userId  String
+  brandId String
+  role    Role   @default(OWNER)
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, brandId])
+}
+
+enum Network {
+  INSTAGRAM
+  FACEBOOK
+}
+
+// Conta conectada via OAuth (Página do Facebook ou conta profissional do Instagram).
+model SocialAccount {
+  id             String          @id @default(cuid())
+  brandId        String
+  network        Network
+  externalId     String
+  name           String
+  avatarUrl      String?
+  accessToken    String // criptografar em repouso antes de produção
+  tokenExpiresAt DateTime?
+  createdAt      DateTime        @default(now())
+  brand          Brand           @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  targets        PostTarget[]
+  snapshots      AccountMetric[]
+
+  @@unique([network, externalId, brandId])
+}
+
+enum PostStatus {
+  DRAFT
+  SCHEDULED
+  PUBLISHING
+  PUBLISHED
+  FAILED
+}
+
+model Post {
+  id          String       @id @default(cuid())
+  brandId     String
+  caption     String
+  scheduledAt DateTime?
+  status      PostStatus   @default(DRAFT)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  brand       Brand        @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  media       Media[]
+  targets     PostTarget[]
+
+  @@index([status, scheduledAt])
+}
+
+enum MediaType {
+  IMAGE
+  VIDEO
+}
+
+model Media {
+  id       String    @id @default(cuid())
+  postId   String
+  type     MediaType
+  url      String
+  position Int       @default(0)
+  post     Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+}
+
+// Um post pode ir para várias contas; cada destino tem seu próprio resultado.
+model PostTarget {
+  id          String        @id @default(cuid())
+  postId      String
+  accountId   String
+  status      PostStatus    @default(SCHEDULED)
+  externalId  String?
+  error       String?
+  publishedAt DateTime?
+  post        Post          @relation(fields: [postId], references: [id], onDelete: Cascade)
+  account     SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  metrics     PostMetric[]
+
+  @@unique([postId, accountId])
+}
+
+model AccountMetric {
+  id          String        @id @default(cuid())
+  accountId   String
+  date        DateTime      @db.Date
+  followers   Int?
+  reach       Int?
+  impressions Int?
+  account     SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, date])
+}
+
+model PostMetric {
+  id          String     @id @default(cuid())
+  targetId    String
+  collectedAt DateTime   @default(now())
+  reach       Int?
+  impressions Int?
+  likes       Int?
+  comments    Int?
+  shares      Int?
+  saves       Int?
+  target      PostTarget @relation(fields: [targetId], references: [id], onDelete: Cascade)
+}
