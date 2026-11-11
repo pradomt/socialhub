@@ -180,7 +180,7 @@ export default async function OverviewPage({
                 Não consegui ler as métricas de {a.name} ({networkLabel(a.network)}).
               </span>
               <span className="truncate text-xs" title={a.metricsError ?? ""}>{a.metricsError}</span>
-              <span className="ml-auto shrink-0 text-xs">reconectar →</span>
+              <span className="ml-auto shrink-0 text-xs">{/expir|token|conect|permiss|OAuth/i.test(a.metricsError ?? "") ? "reconectar →" : "ver contas →"}</span>
             </Link>
           ))}
         </div>
