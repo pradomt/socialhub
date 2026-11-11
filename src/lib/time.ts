@@ -50,3 +50,15 @@ export function formatTime(date: Date, timeZone: string) {
 export function formatDateTime(date: Date, timeZone: string) {
   return new Intl.DateTimeFormat("pt-BR", { timeZone, dateStyle: "short", timeStyle: "short" }).format(date);
 }
+
+// Aritmética com chaves de dia "YYYY-MM-DD" (independe de fuso).
+export function addDays(key: string, n: number): string {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+
+// 0 = segunda ... 6 = domingo
+export function weekdayMon(key: string): number {
+  const [y, m, d] = key.split("-").map(Number);
+  return (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7;
+}

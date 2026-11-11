@@ -1,17 +1,29 @@
 "use server";
 
+import type { Network } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireBrand } from "@/lib/access";
 import { db } from "@/lib/db";
 import { publishPost } from "@/lib/publisher";
-import { ALLOWED_IMAGE_TYPES, MAX_IMAGE_BYTES, saveUpload } from "@/lib/storage";
+import {
+  ALLOWED_IMAGE_TYPES,
+  ALLOWED_VIDEO_TYPES,
+  MAX_IMAGE_BYTES,
+  MAX_VIDEO_BYTES,
+  saveUpload,
+} from "@/lib/storage";
 import { zonedToUtc } from "@/lib/time";
+import { LIMITS, countHashtags } from "./limits";
 
 export type PostFormState = { error?: string } | undefined;
 
 const MAX_IMAGES = 10;
-const IG_CAPTION_LIMIT = 2200;
+
+function safeReturn(brandId: string, value: FormDataEntryValue | null, fallback: string) {
+  const v = typeof value === "string" ? value : "";
+  return v.startsWith(`/dashboard/brands/${brandId}/`) ? v : fallback;
+}
 
 export async function saveAccountSelection(brandId: string, form: FormData) {
   await requireBrand(brandId);
@@ -31,10 +43,21 @@ export async function savePost(
   const { brand } = await requireBrand(brandId);
   const intent = String(form.get("intent") ?? "draft");
   const caption = String(form.get("caption") ?? "").trim();
+  const customize = form.get("customize") === "1";
+  const netCaption: Partial<Record<Network, string>> = customize
+    ? {
+        FACEBOOK: String(form.get("caption_FACEBOOK") ?? "").trim(),
+        INSTAGRAM: String(form.get("caption_INSTAGRAM") ?? "").trim(),
+      }
+    : {};
+  const fbKind = form.get("fbKind") === "REEL" ? "REEL" : "POST";
+  const firstComment = String(form.get("firstComment") ?? "").trim() || null;
+  const notes = String(form.get("notes") ?? "").trim() || null;
   const accountIds = form.getAll("accounts").map(String);
   const when = String(form.get("scheduledAt") ?? "");
-  const files = form.getAll("images").filter((f): f is File => f instanceof File && f.size > 0);
+  const files = form.getAll("media").filter((f): f is File => f instanceof File && f.size > 0);
   const keepMedia = form.getAll("keepMedia").map(String);
+  const back = safeReturn(brandId, form.get("returnTo"), `/dashboard/brands/${brandId}/calendar`);
 
   const existing = postId
     ? await db.post.findFirst({ where: { id: postId, brandId }, include: { media: true } })
@@ -46,23 +69,32 @@ export async function savePost(
 
   const accounts = await db.socialAccount.findMany({ where: { brandId, id: { in: accountIds } } });
   const keptMedia = existing?.media.filter((m) => keepMedia.includes(m.id)) ?? [];
-  const imageCount = keptMedia.length + files.length;
 
   for (const f of files) {
-    if (!ALLOWED_IMAGE_TYPES.includes(f.type)) return { error: `"${f.name}" não é JPG, PNG ou WEBP` };
-    if (f.size > MAX_IMAGE_BYTES) return { error: `"${f.name}" passa de 8 MB` };
+    const isImg = ALLOWED_IMAGE_TYPES.includes(f.type);
+    const isVid = ALLOWED_VIDEO_TYPES.includes(f.type);
+    if (!isImg && !isVid) return { error: `"${f.name}" não é imagem (JPG, PNG, WEBP) nem vídeo (MP4, MOV)` };
+    if (isImg && f.size > MAX_IMAGE_BYTES) return { error: `"${f.name}" passa de 8 MB` };
+    if (isVid && f.size > MAX_VIDEO_BYTES) return { error: `"${f.name}" passa de 300 MB` };
   }
+  const videos = keptMedia.filter((m) => m.type === "VIDEO").length + files.filter((f) => f.type.startsWith("video/")).length;
+  const imageCount = keptMedia.length + files.length - videos;
+  if (videos > 1) return { error: "Use apenas um vídeo por post" };
+  if (videos && imageCount) return { error: "Não dá para misturar vídeo e imagens no mesmo post" };
   if (imageCount > MAX_IMAGES) return { error: `Use no máximo ${MAX_IMAGES} imagens` };
+  const hasMedia = videos + imageCount > 0;
 
   let scheduledAt: Date | null = null;
   if (intent !== "draft") {
-    if (!caption && imageCount === 0) return { error: "Escreva um texto ou adicione uma imagem" };
     if (accounts.length === 0) return { error: "Escolha pelo menos uma conta" };
-    if (accounts.some((a) => a.network === "INSTAGRAM") && imageCount === 0) {
-      return { error: "O Instagram exige pelo menos uma imagem" };
-    }
-    if (caption.length > IG_CAPTION_LIMIT && accounts.some((a) => a.network === "INSTAGRAM")) {
-      return { error: `A legenda do Instagram tem limite de ${IG_CAPTION_LIMIT} caracteres` };
+    for (const net of new Set(accounts.map((a) => a.network))) {
+      const text = netCaption[net] || caption;
+      if (!text && !hasMedia) return { error: "Escreva um texto ou adicione uma mídia" };
+      if (text.length > LIMITS[net].chars) return { error: `O texto passa do limite de ${LIMITS[net].chars} caracteres do ${LIMITS[net].label}` };
+      if (net === "INSTAGRAM") {
+        if (!hasMedia) return { error: "O Instagram exige uma imagem ou um vídeo" };
+        if (countHashtags(text) > LIMITS.INSTAGRAM.hashtags) return { error: "O Instagram aceita no máximo 30 hashtags" };
+      }
     }
     if (intent === "schedule") {
       if (!when) return { error: "Escolha a data e o horário" };
@@ -77,39 +109,70 @@ export async function savePost(
 
   const status = intent === "draft" ? "DRAFT" : "SCHEDULED";
   const saved = await db.$transaction(async (tx) => {
+    const data = { caption, scheduledAt, status, firstComment, notes } as const;
     const post = existing
-      ? await tx.post.update({ where: { id: existing.id }, data: { caption, scheduledAt, status } })
-      : await tx.post.create({ data: { brandId, caption, scheduledAt, status } });
+      ? await tx.post.update({ where: { id: existing.id }, data })
+      : await tx.post.create({ data: { brandId, ...data } });
     await tx.media.deleteMany({ where: { postId: post.id, id: { notIn: keptMedia.map((m) => m.id) } } });
     await tx.postTarget.deleteMany({ where: { postId: post.id, accountId: { notIn: accounts.map((a) => a.id) } } });
     for (const a of accounts) {
+      const fields = {
+        status: "SCHEDULED" as const,
+        error: null,
+        caption: netCaption[a.network] || null,
+        kind: a.network === "FACEBOOK" ? fbKind : videos ? "REEL" : "POST",
+      } as const;
       await tx.postTarget.upsert({
         where: { postId_accountId: { postId: post.id, accountId: a.id } },
-        create: { postId: post.id, accountId: a.id, status: "SCHEDULED" },
-        update: { status: "SCHEDULED", error: null },
+        create: { postId: post.id, accountId: a.id, ...fields },
+        update: fields,
       });
     }
     return post;
   });
 
-  // Ordem das imagens: as mantidas primeiro, depois as novas.
+  // Ordem da mídia: a mantida primeiro, depois a nova.
   for (const [i, m] of keptMedia.entries()) await db.media.update({ where: { id: m.id }, data: { position: i } });
   for (const [i, f] of files.entries()) {
     const key = await saveUpload(brandId, f);
-    await db.media.create({ data: { postId: saved.id, type: "IMAGE", url: key, position: keptMedia.length + i } });
+    await db.media.create({
+      data: {
+        postId: saved.id,
+        type: f.type.startsWith("video/") ? "VIDEO" : "IMAGE",
+        url: key,
+        position: keptMedia.length + i,
+      },
+    });
   }
 
   if (intent === "now") await publishPost(saved.id);
 
   revalidatePath(`/dashboard/brands/${brandId}`, "layout");
-  redirect(`/dashboard/brands/${brandId}/posts/${saved.id}`);
+  // Publicar agora: mostra o resultado; nos outros casos volta para onde estava.
+  redirect(intent === "now" ? `/dashboard/brands/${brandId}/posts/${saved.id}` : back);
 }
 
-export async function deletePost(brandId: string, postId: string) {
+// Arrastar no calendário: muda data/hora (no fuso da marca).
+export async function reschedulePost(brandId: string, postId: string, local: string): Promise<PostFormState> {
+  const { brand } = await requireBrand(brandId);
+  const post = await db.post.findFirst({ where: { id: postId, brandId } });
+  if (!post) return { error: "Post não encontrado" };
+  if (post.status === "PUBLISHED" || post.status === "PUBLISHING") return { error: "Post já publicado" };
+  const at = zonedToUtc(local, brand.timezone);
+  if (post.status !== "DRAFT" && at.getTime() < Date.now()) return { error: "Esse horário já passou" };
+  await db.post.update({
+    where: { id: postId },
+    data: { scheduledAt: at, ...(post.status === "FAILED" ? { status: "DRAFT" } : {}) },
+  });
+  revalidatePath(`/dashboard/brands/${brandId}`, "layout");
+  return undefined;
+}
+
+export async function deletePost(brandId: string, postId: string, form?: FormData) {
   await requireBrand(brandId);
   await db.post.deleteMany({ where: { id: postId, brandId, status: { not: "PUBLISHING" } } });
   revalidatePath(`/dashboard/brands/${brandId}`, "layout");
-  redirect(`/dashboard/brands/${brandId}/calendar`);
+  redirect(safeReturn(brandId, form?.get("returnTo") ?? null, `/dashboard/brands/${brandId}/calendar`));
 }
 
 // Tenta de novo só as contas que falharam.

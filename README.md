@@ -11,9 +11,12 @@ Primeira versão: **Instagram** e **Facebook** (via API da Meta).
 - [x] Conectar Instagram e Facebook (OAuth da Meta, tokens criptografados)
 - [x] Escolher quais Páginas/Instagrams ficam em cada marca
 - [x] Editor de post com imagens (carrossel), prévia por rede, rascunho, agendar ou publicar agora
-- [x] Calendário mensal com rascunhos e agendamentos
+- [x] Planejador: visões Dia, Semana, Mês e Lista, clicar no horário para criar, arrastar para reagendar, filtros e busca
+- [x] Janela de criação: tipo por rede (post, carrossel, Reel), legenda por rede, contadores, primeiro comentário, notas, validação ao vivo
+- [x] Vídeo/Reels no Facebook e Instagram (upload direto, sem URL pública)
 - [x] Publicação automática no horário (agendador interno a cada 30s)
 - [ ] Analytics: seguidores, alcance e engajamento
+- [ ] Mapa de melhor horário, aprovação, biblioteca, filas automáticas, lixeira
 
 ## Rodando localmente
 
@@ -35,6 +38,8 @@ O agendador roda junto com o site: enquanto `npm run dev` estiver aberto, os pos
 - **Instagram:** a API exige uma URL pública da imagem. Como o site pode rodar em `localhost`, a imagem é
   enviada antes para a Página vinculada, sem publicar, e o Instagram usa o endereço gerado pelo Facebook.
   Com 2 a 10 imagens, vira carrossel.
+- **Vídeo:** um vídeo vira Reel no Instagram (upload "resumable") e Reel ou vídeo no feed do Facebook.
+- **Primeiro comentário:** exige as permissões `instagram_manage_comments` e `pages_manage_engagement` no app da Meta.
 
 ## Estrutura
 

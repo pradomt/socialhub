@@ -83,6 +83,10 @@ model Post {
   caption     String
   scheduledAt DateTime?
   status      PostStatus   @default(DRAFT)
+  // Comentário publicado logo depois do post (Instagram e Facebook).
+  firstComment String?
+  // Anotações internas, não são publicadas.
+  notes        String?
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
   brand       Brand        @relation(fields: [brandId], references: [id], onDelete: Cascade)
@@ -106,11 +110,19 @@ model Media {
   post     Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
 }
 
+enum TargetKind {
+  POST
+  REEL
+}
+
 // Um post pode ir para várias contas; cada destino tem seu próprio resultado.
 model PostTarget {
   id          String        @id @default(cuid())
   postId      String
   accountId   String
+  // Legenda personalizada para esta rede (vazio = usa a legenda do post).
+  caption     String?
+  kind        TargetKind    @default(POST)
   status      PostStatus    @default(SCHEDULED)
   externalId  String?
   error       String?

@@ -10,13 +10,17 @@ const EXT: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
   "image/webp": "webp",
+  "video/mp4": "mp4",
+  "video/quicktime": "mov",
 };
-export const ALLOWED_IMAGE_TYPES = Object.keys(EXT);
+export const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+export const ALLOWED_VIDEO_TYPES = ["video/mp4", "video/quicktime"];
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // limite do Instagram
+export const MAX_VIDEO_BYTES = 300 * 1024 * 1024; // limite de Reels do Instagram
 
 export async function saveUpload(brandId: string, file: File): Promise<string> {
   const ext = EXT[file.type];
-  if (!ext) throw new Error("Formato de imagem não suportado");
+  if (!ext) throw new Error("Formato de arquivo não suportado");
   const key = `${brandId}/${randomUUID()}.${ext}`;
   const full = path.join(ROOT, key);
   await mkdir(path.dirname(full), { recursive: true });

@@ -1,7 +1,13 @@
 import "server-only";
 import { decrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
-import { publishToFacebook, publishToInstagram } from "@/lib/meta/publish";
+import {
+  postComment,
+  publishFacebookVideo,
+  publishInstagramReel,
+  publishToFacebook,
+  publishToInstagram,
+} from "@/lib/meta/publish";
 import { readUpload } from "@/lib/storage";
 
 // Publica um post em todas as contas de destino que ainda não foram publicadas.
@@ -17,21 +23,38 @@ export async function publishPost(postId: string) {
     where: { id: postId },
     include: { media: { orderBy: { position: "asc" } }, targets: { include: { account: true } } },
   });
-  const images = await Promise.all(post.media.map((m) => readUpload(m.url)));
+  const files = await Promise.all(post.media.map(async (m) => ({ kind: m.type, ...(await readUpload(m.url)) })));
+  const video = files.find((f) => f.kind === "VIDEO");
+  const images = files.filter((f) => f.kind === "IMAGE");
 
   let failed = 0;
   for (const target of post.targets) {
     if (target.status === "PUBLISHED") continue;
     const acc = target.account;
+    const caption = target.caption ?? post.caption;
     try {
       const token = decrypt(acc.accessToken);
-      const externalId =
-        acc.network === "FACEBOOK"
-          ? await publishToFacebook(acc.externalId, token, post.caption, images)
-          : await publishToInstagram(acc.externalId, acc.parentExternalId ?? "", token, post.caption, images);
+      let externalId: string;
+      if (acc.network === "FACEBOOK") {
+        externalId = video
+          ? await publishFacebookVideo(acc.externalId, token, caption, video, target.kind === "REEL")
+          : await publishToFacebook(acc.externalId, token, caption, images);
+      } else {
+        externalId = video
+          ? await publishInstagramReel(acc.externalId, token, caption, video)
+          : await publishToInstagram(acc.externalId, acc.parentExternalId ?? "", token, caption, images);
+      }
+      let warning: string | null = null;
+      if (post.firstComment) {
+        try {
+          await postComment(externalId, token, post.firstComment);
+        } catch (err) {
+          warning = `Publicado, mas o primeiro comentário falhou: ${err instanceof Error ? err.message : err}`;
+        }
+      }
       await db.postTarget.update({
         where: { id: target.id },
-        data: { status: "PUBLISHED", externalId, error: null, publishedAt: new Date() },
+        data: { status: "PUBLISHED", externalId, error: warning, publishedAt: new Date() },
       });
     } catch (err) {
       failed++;

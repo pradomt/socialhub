@@ -44,8 +44,8 @@ async function publicImageUrl(pageId: string, token: string, img: PublishImage) 
   return best.source;
 }
 
-async function waitContainer(id: string, token: string) {
-  for (let i = 0; i < 20; i++) {
+async function waitContainer(id: string, token: string, attempts = 20) {
+  for (let i = 0; i < attempts; i++) {
     const r = await graphGet<{ status_code?: string; status?: string }>(`/${id}`, {
       access_token: token,
       fields: "status_code,status",
@@ -54,7 +54,7 @@ async function waitContainer(id: string, token: string) {
     if (r.status_code === "ERROR" || r.status_code === "EXPIRED") {
       throw new Error(`Instagram recusou a mídia: ${r.status ?? r.status_code}`);
     }
-    await new Promise((res) => setTimeout(res, 3000));
+    await new Promise((res) => setTimeout(res, Number(process.env.META_POLL_MS ?? 3000)));
   }
   throw new Error("Instagram demorou demais para processar a mídia");
 }
@@ -97,4 +97,72 @@ export async function publishToInstagram(
   await waitContainer(creationId, token);
   const r = await graphPost<{ id: string }>(`/${igId}/media_publish`, { access_token: token, creation_id: creationId });
   return r.id;
+}
+
+export type PublishVideo = PublishImage;
+
+// Envia o binário do vídeo para a URL de upload "resumable" da Meta.
+async function uploadBinary(url: string, token: string, video: PublishVideo) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `OAuth ${token}`,
+      offset: "0",
+      file_size: String(video.data.length),
+      "Content-Type": "application/octet-stream",
+    },
+    body: new Uint8Array(video.data),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.error || json.success === false) {
+    throw new Error(`Falha ao enviar o vídeo: ${json.error?.message ?? json.debug_info?.message ?? res.statusText}`);
+  }
+}
+
+// Vídeo no Facebook: como Reel (video_reels) ou como vídeo comum na Página.
+export async function publishFacebookVideo(
+  pageId: string,
+  token: string,
+  caption: string,
+  video: PublishVideo,
+  asReel: boolean,
+) {
+  if (!asReel) {
+    const form = new FormData();
+    form.set("access_token", token);
+    form.set("description", caption);
+    form.set("source", new Blob([new Uint8Array(video.data)], { type: video.type }), "video");
+    return (await graphPost<{ id: string }>(`/${pageId}/videos`, form)).id;
+  }
+  const start = await graphPost<{ video_id: string; upload_url: string }>(`/${pageId}/video_reels`, {
+    access_token: token,
+    upload_phase: "start",
+  });
+  await uploadBinary(start.upload_url, token, video);
+  await graphPost(`/${pageId}/video_reels`, {
+    access_token: token,
+    upload_phase: "finish",
+    video_id: start.video_id,
+    video_state: "PUBLISHED",
+    description: caption,
+  });
+  return start.video_id;
+}
+
+// Reel no Instagram, com upload direto (não precisa de URL pública).
+export async function publishInstagramReel(igId: string, token: string, caption: string, video: PublishVideo) {
+  const container = await graphPost<{ id: string; uri: string }>(`/${igId}/media`, {
+    access_token: token,
+    media_type: "REELS",
+    upload_type: "resumable",
+    caption,
+  });
+  await uploadBinary(container.uri, token, video);
+  await waitContainer(container.id, token, 60); // vídeos podem levar alguns minutos
+  return (await graphPost<{ id: string }>(`/${igId}/media_publish`, { access_token: token, creation_id: container.id })).id;
+}
+
+// Primeiro comentário (funciona para posts do Facebook e mídias do Instagram).
+export async function postComment(objectId: string, token: string, message: string) {
+  await graphPost(`/${objectId}/comments`, { access_token: token, message });
 }

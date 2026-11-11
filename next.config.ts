@@ -2,8 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   experimental: {
-    // Permite enviar imagens pelo editor de posts (até ~10 imagens).
-    serverActions: { bodySizeLimit: "40mb" },
+    // Permite enviar imagens e vídeos (Reels até 300 MB) pelo editor de posts.
+    serverActions: { bodySizeLimit: "320mb" },
   },
 };
 

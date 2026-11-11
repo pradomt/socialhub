@@ -1,31 +1,113 @@
 "use client";
 
-import { startTransition, useActionState, useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { startTransition, useActionState, useEffect, useMemo, useState } from "react";
 import type { PostFormState } from "./actions";
+import { LIMITS, countHashtags } from "./limits";
 
-type Account = { id: string; name: string; network: "FACEBOOK" | "INSTAGRAM"; avatarUrl: string | null };
-type ExistingMedia = { id: string; src: string };
+type Net = "FACEBOOK" | "INSTAGRAM";
+type Account = { id: string; name: string; network: Net; avatarUrl: string | null };
+type ExistingMedia = { id: string; src: string; kind: "IMAGE" | "VIDEO" };
+
+export type ComposerInitial = {
+  caption: string;
+  captions: Partial<Record<Net, string>>;
+  accountIds: string[];
+  scheduledAt: string;
+  media: ExistingMedia[];
+  firstComment: string;
+  notes: string;
+  fbKind: "POST" | "REEL";
+};
 
 type Props = {
   action: (state: PostFormState, form: FormData) => Promise<PostFormState>;
   accounts: Account[];
-  initial?: { caption: string; accountIds: string[]; scheduledAt: string; media: ExistingMedia[] };
+  initial: ComposerInitial;
+  returnTo: string;
+  closeHref?: string; // quando aberto como janela sobre o calendário
+  title: string;
 };
 
-const IG_LIMIT = 2200;
+const NETS: Net[] = ["INSTAGRAM", "FACEBOOK"];
 
-export function Composer({ action, accounts, initial }: Props) {
+export function Composer({ action, accounts, initial, returnTo, closeHref, title }: Props) {
+  const router = useRouter();
   const [state, formAction, pending] = useActionState(action, undefined);
-  const [caption, setCaption] = useState(initial?.caption ?? "");
-  const [selected, setSelected] = useState<string[]>(initial?.accountIds ?? []);
-  const [kept, setKept] = useState<ExistingMedia[]>(initial?.media ?? []);
+  const [selected, setSelected] = useState<string[]>(initial.accountIds);
+  const [caption, setCaption] = useState(initial.caption);
+  const [customize, setCustomize] = useState(Object.values(initial.captions).some(Boolean));
+  const [captions, setCaptions] = useState<Partial<Record<Net, string>>>(initial.captions);
+  const [captionTab, setCaptionTab] = useState<Net>("INSTAGRAM");
+  const [kept, setKept] = useState<ExistingMedia[]>(initial.media);
   const [files, setFiles] = useState<File[]>([]);
-  const previews = useMemo(() => files.map((f) => URL.createObjectURL(f)), [files]);
-  const images = [...kept.map((m) => m.src), ...previews];
+  const [when, setWhen] = useState(initial.scheduledAt);
+  const [firstComment, setFirstComment] = useState(initial.firstComment);
+  const [notes, setNotes] = useState(initial.notes);
+  const [fbKind, setFbKind] = useState(initial.fbKind);
+  const [previewNet, setPreviewNet] = useState<Net>("INSTAGRAM");
+  const [dirty, setDirty] = useState(false);
+  const touch = <T,>(fn: (v: T) => void) => (v: T) => {
+    setDirty(true);
+    fn(v);
+  };
+
+  const newMedia = useMemo(
+    () => files.map((f) => ({ src: URL.createObjectURL(f), kind: f.type.startsWith("video/") ? "VIDEO" : "IMAGE" }) as const),
+    [files],
+  );
+  useEffect(() => () => newMedia.forEach((m) => URL.revokeObjectURL(m.src)), [newMedia]);
+  const allMedia = [...kept, ...newMedia];
+  const videoCount = allMedia.filter((m) => m.kind === "VIDEO").length;
+  const imageCount = allMedia.length - videoCount;
 
   const chosen = accounts.filter((a) => selected.includes(a.id));
-  const hasIg = chosen.some((a) => a.network === "INSTAGRAM");
-  const toggle = (id: string) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  const nets = NETS.filter((n) => chosen.some((a) => a.network === n));
+  const textFor = (n: Net) => (customize && captions[n]) || caption;
+
+  // Validação ao vivo: erros bloqueiam agendar/publicar; rascunho sempre pode.
+  const issues: string[] = [];
+  if (chosen.length === 0) issues.push("Escolha pelo menos uma conta.");
+  if (videoCount > 1) issues.push("Use apenas um vídeo por post.");
+  if (videoCount && imageCount) issues.push("Não misture vídeo e imagens no mesmo post.");
+  if (imageCount > 10) issues.push("Use no máximo 10 imagens.");
+  for (const n of nets) {
+    const t = textFor(n);
+    if (!t && allMedia.length === 0) issues.push(`${LIMITS[n].label}: escreva um texto ou adicione uma mídia.`);
+    if (t.length > LIMITS[n].chars) issues.push(`${LIMITS[n].label}: texto acima de ${LIMITS[n].chars} caracteres.`);
+    if (n === "INSTAGRAM" && allMedia.length === 0) issues.push("Instagram: adicione uma imagem ou um vídeo.");
+    if (n === "INSTAGRAM" && countHashtags(t) > 30) issues.push("Instagram: no máximo 30 hashtags.");
+  }
+  const pastDate = when && new Date(when).getTime() < Date.now() - 60_000;
+  if (pastDate) issues.push("A data escolhida já passou.");
+
+  const toggle = (id: string) => {
+    setDirty(true);
+    setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  };
+
+  const close = () => {
+    if (!closeHref) return;
+    if (dirty && !confirm("Descartar as alterações deste post?")) return;
+    setDirty(false);
+    router.push(closeHref, { scroll: false });
+  };
+  useEffect(() => {
+    if (!closeHref) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+  useEffect(() => {
+    const onUnload = (e: BeforeUnloadEvent) => {
+      if (dirty && !pending) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", onUnload);
+    return () => window.removeEventListener("beforeunload", onUnload);
+  }, [dirty, pending]);
+
+  const activePreview = nets.includes(previewNet) ? previewNet : nets[0];
 
   return (
     // onSubmit (em vez de action) para o React não limpar o formulário quando há erro.
@@ -34,129 +116,386 @@ export function Composer({ action, accounts, initial }: Props) {
         e.preventDefault();
         const submitter = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
         const data = new FormData(e.currentTarget, submitter);
+        data.delete("mediaPicker");
+        files.forEach((f) => data.append("media", f));
+        setDirty(false);
         startTransition(() => formAction(data));
       }}
-      className="grid gap-6 lg:grid-cols-[1fr_340px]"
+      className="flex max-h-[90vh] flex-col"
     >
-      <div className="space-y-5 rounded-xl border bg-white p-4">
-        <fieldset className="space-y-2">
-          <legend className="text-sm font-medium text-slate-900">Publicar em</legend>
-          {accounts.length === 0 && <p className="text-sm text-slate-600">Conecte uma conta na aba Contas primeiro.</p>}
-          <div className="flex flex-wrap gap-2">
-            {accounts.map((a) => {
-              const on = selected.includes(a.id);
-              return (
-                <label
-                  key={a.id}
-                  className={`flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${
-                    on ? "border-indigo-600 bg-indigo-50 text-indigo-800" : "border-slate-300 text-slate-700"
-                  }`}
-                >
-                  <input type="checkbox" name="accounts" value={a.id} checked={on} onChange={() => toggle(a.id)} className="sr-only" />
-                  {a.avatarUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={a.avatarUrl} alt="" className="h-5 w-5 rounded-full" />
-                  ) : null}
-                  <span>{a.network === "INSTAGRAM" ? `@${a.name}` : a.name}</span>
-                  <span className="text-xs opacity-60">{a.network === "INSTAGRAM" ? "IG" : "FB"}</span>
+      <input type="hidden" name="returnTo" value={returnTo} />
+      <input type="hidden" name="customize" value={customize ? "1" : "0"} />
+
+      <header className="flex items-center gap-3 border-b px-5 py-3">
+        <h2 className="text-lg font-semibold text-slate-900">{title}</h2>
+        {closeHref ? (
+          <button type="button" onClick={close} className="ml-auto rounded-md px-2 text-2xl leading-none text-slate-500 hover:bg-slate-100" aria-label="Fechar">
+            ×
+          </button>
+        ) : (
+          <Link href={returnTo} className="ml-auto text-sm text-slate-500 hover:underline">Voltar</Link>
+        )}
+      </header>
+
+      <div className="grid flex-1 gap-0 overflow-y-auto lg:grid-cols-[1fr_360px]">
+        <div className="space-y-5 p-5">
+          {/* Contas */}
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium text-slate-900">Publicar em</legend>
+            {accounts.length === 0 && <p className="text-sm text-slate-600">Conecte uma conta na aba Contas primeiro.</p>}
+            <div className="flex flex-wrap gap-2">
+              {accounts.map((a) => {
+                const on = selected.includes(a.id);
+                return (
+                  <label
+                    key={a.id}
+                    className={`flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${
+                      on ? "border-indigo-600 bg-indigo-50 text-indigo-800" : "border-slate-300 text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    <input type="checkbox" name="accounts" value={a.id} checked={on} onChange={() => toggle(a.id)} className="sr-only" />
+                    {a.avatarUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={a.avatarUrl} alt="" className="h-5 w-5 rounded-full" />
+                    ) : null}
+                    <span>{a.network === "INSTAGRAM" ? `@${a.name}` : a.name}</span>
+                    <NetTag net={a.network} />
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          {/* Tipo por rede */}
+          {nets.length > 0 && (
+            <div className="flex flex-wrap gap-4 rounded-lg bg-slate-50 px-3 py-2 text-sm">
+              {nets.includes("INSTAGRAM") && (
+                <span className="text-slate-700">
+                  <NetTag net="INSTAGRAM" /> {videoCount ? "Reel" : imageCount > 1 ? "Carrossel" : "Post"}
+                </span>
+              )}
+              {nets.includes("FACEBOOK") && (
+                <span className="flex items-center gap-2 text-slate-700">
+                  <NetTag net="FACEBOOK" />
+                  {videoCount ? (
+                    <select
+                      name="fbKind"
+                      value={fbKind}
+                      onChange={(e) => touch(setFbKind)(e.target.value as "POST" | "REEL")}
+                      className="rounded border border-slate-300 bg-white px-2 py-0.5"
+                    >
+                      <option value="REEL">Reel</option>
+                      <option value="POST">Vídeo no feed</option>
+                    </select>
+                  ) : (
+                    <>
+                      <input type="hidden" name="fbKind" value="POST" />
+                      {imageCount > 1 ? "Post com várias fotos" : imageCount ? "Post com foto" : "Post de texto"}
+                    </>
+                  )}
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Texto */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-medium text-slate-900">Texto</span>
+              {nets.length > 1 && (
+                <label className="flex items-center gap-2 text-sm text-slate-600">
+                  <input type="checkbox" checked={customize} onChange={(e) => touch(setCustomize)(e.target.checked)} className="accent-indigo-600" />
+                  Personalizar por rede
                 </label>
-              );
-            })}
-          </div>
-        </fieldset>
-
-        <label className="block space-y-1">
-          <span className="text-sm font-medium text-slate-900">Texto</span>
-          <textarea
-            name="caption"
-            value={caption}
-            onChange={(e) => setCaption(e.target.value)}
-            rows={7}
-            placeholder="Escreva a legenda do post..."
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-indigo-500 focus:outline-none"
-          />
-          <span className={`block text-right text-xs ${hasIg && caption.length > IG_LIMIT ? "text-red-600" : "text-slate-500"}`}>
-            {caption.length}
-            {hasIg ? ` / ${IG_LIMIT}` : ""}
-          </span>
-        </label>
-
-        <div className="space-y-2">
-          <span className="text-sm font-medium text-slate-900">Imagens</span>
-          <div className="flex flex-wrap gap-2">
-            {kept.map((m) => (
-              <div key={m.id} className="relative">
-                <input type="hidden" name="keepMedia" value={m.id} />
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={m.src} alt="" className="h-20 w-20 rounded-lg object-cover" />
-                <button
-                  type="button"
-                  onClick={() => setKept((k) => k.filter((x) => x.id !== m.id))}
-                  className="absolute -right-1 -top-1 h-5 w-5 rounded-full bg-slate-900 text-xs text-white"
-                  aria-label="Remover imagem"
-                >
-                  ×
-                </button>
+              )}
+            </div>
+            <CaptionBox name="caption" value={caption} onChange={touch(setCaption)} nets={customize ? [] : nets} placeholder="Escreva o texto do post..." />
+            {customize && nets.length > 1 && (
+              <div className="space-y-2 rounded-lg border p-3">
+                <div className="flex gap-1">
+                  {nets.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setCaptionTab(n)}
+                      className={`rounded-md px-3 py-1 text-sm ${captionTab === n ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}
+                    >
+                      {LIMITS[n].label}
+                    </button>
+                  ))}
+                </div>
+                {nets.map((n) => (
+                  <div key={n} className={captionTab === n ? "" : "hidden"}>
+                    <CaptionBox
+                      name={`caption_${n}`}
+                      value={captions[n] ?? ""}
+                      onChange={(v) => touch(setCaptions)({ ...captions, [n]: v })}
+                      nets={[n]}
+                      placeholder={`Texto só para o ${LIMITS[n].label} (vazio = usa o texto principal)`}
+                      fallbackLength={caption.length}
+                    />
+                  </div>
+                ))}
               </div>
-            ))}
-            {previews.map((src) => (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img key={src} src={src} alt="" className="h-20 w-20 rounded-lg object-cover ring-2 ring-indigo-200" />
-            ))}
+            )}
           </div>
-          <input
-            type="file"
-            name="images"
-            accept="image/jpeg,image/png,image/webp"
-            multiple
-            onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
-            className="block text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-sm"
-          />
-          <p className="text-xs text-slate-500">JPG, PNG ou WEBP, até 8 MB cada, no máximo 10. Com mais de uma imagem, vira carrossel.</p>
+
+          {/* Mídia */}
+          <div className="space-y-2">
+            <span className="text-sm font-medium text-slate-900">Imagens ou vídeo</span>
+            <div className="flex flex-wrap gap-2">
+              {kept.map((m) => (
+                <Thumb key={m.id} src={m.src} kind={m.kind} onRemove={() => touch(setKept)(kept.filter((x) => x.id !== m.id))}>
+                  <input type="hidden" name="keepMedia" value={m.id} />
+                </Thumb>
+              ))}
+              {newMedia.map((m, i) => (
+                <Thumb key={m.src} src={m.src} kind={m.kind} isNew onRemove={() => touch(setFiles)(files.filter((_, j) => j !== i))} />
+              ))}
+              <label className="flex h-20 w-20 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 text-xs text-slate-500 hover:border-indigo-400 hover:text-indigo-600">
+                <span className="text-xl">+</span>
+                Adicionar
+                <input
+                  type="file"
+                  name="mediaPicker"
+                  accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime"
+                  multiple
+                  className="sr-only"
+                  onChange={(e) => {
+                    const picked = Array.from(e.target.files ?? []);
+                    if (picked.length) touch(setFiles)([...files, ...picked]);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            </div>
+            <p className="text-xs text-slate-500">
+              Até 10 imagens (JPG, PNG, WEBP, 8 MB cada; mais de uma vira carrossel) ou 1 vídeo (MP4/MOV, até 300 MB, vira Reel).
+            </p>
+          </div>
+
+          {/* Primeiro comentário e notas */}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block space-y-1">
+              <span className="text-sm font-medium text-slate-900">Primeiro comentário</span>
+              <textarea
+                name="firstComment"
+                value={firstComment}
+                onChange={(e) => touch(setFirstComment)(e.target.value)}
+                rows={3}
+                placeholder="Publicado logo após o post (ex.: hashtags)"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-sm font-medium text-slate-900">Notas internas</span>
+              <textarea
+                name="notes"
+                value={notes}
+                onChange={(e) => touch(setNotes)(e.target.value)}
+                rows={3}
+                placeholder="Só você vê. Não é publicado."
+                className="w-full rounded-lg border border-amber-200 bg-amber-50/50 px-3 py-2 text-sm text-slate-900 focus:border-amber-400 focus:outline-none"
+              />
+            </label>
+          </div>
+
+          {/* Validação */}
+          {(issues.length > 0 || state?.error) && (
+            <ul className="space-y-1 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+              {state?.error && <li>• {state.error}</li>}
+              {issues.map((i) => (
+                <li key={i}>• {i}</li>
+              ))}
+            </ul>
+          )}
         </div>
 
-        <label className="block space-y-1">
-          <span className="text-sm font-medium text-slate-900">Data e horário (horário de Brasília)</span>
+        {/* Prévia */}
+        <aside className="space-y-3 border-t bg-slate-50 p-5 lg:border-l lg:border-t-0">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-medium text-slate-900">Prévia</h3>
+            <div className="flex gap-1">
+              {nets.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setPreviewNet(n)}
+                  className={`rounded px-2 py-0.5 text-xs ${activePreview === n ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-200"}`}
+                >
+                  {LIMITS[n].label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {activePreview ? (
+            <Preview
+              kind={activePreview}
+              account={chosen.find((a) => a.network === activePreview)!}
+              caption={textFor(activePreview)}
+              media={allMedia}
+              firstComment={firstComment}
+            />
+          ) : (
+            <p className="text-sm text-slate-500">Escolha uma conta para ver a prévia.</p>
+          )}
+          <p className="text-xs text-slate-400">A prévia é uma aproximação. O resultado final depende de cada rede.</p>
+        </aside>
+      </div>
+
+      <footer className="flex flex-wrap items-center gap-2 border-t bg-white px-5 py-3">
+        <label className="flex items-center gap-2 text-sm text-slate-700">
+          Data e hora
           <input
             type="datetime-local"
             name="scheduledAt"
-            defaultValue={initial?.scheduledAt}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-slate-900"
+            value={when}
+            onChange={(e) => touch(setWhen)(e.target.value)}
+            className={`rounded-lg border px-3 py-1.5 text-slate-900 ${pastDate ? "border-red-400" : "border-slate-300"}`}
           />
         </label>
-
-        {state?.error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{state.error}</p>}
-
-        <div className="flex flex-wrap gap-2">
-          <button name="intent" value="schedule" disabled={pending} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60">
-            Agendar
-          </button>
-          <button name="intent" value="now" disabled={pending} className="rounded-lg border border-indigo-600 px-4 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-60">
-            Publicar agora
-          </button>
+        <span className="text-xs text-slate-400">Horário de Brasília</span>
+        <div className="ml-auto flex flex-wrap gap-2">
+          {pending && <span className="self-center text-sm text-slate-500">Salvando...</span>}
           <button name="intent" value="draft" disabled={pending} className="rounded-lg px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60">
             Salvar rascunho
           </button>
-          {pending && <span className="self-center text-sm text-slate-500">Salvando...</span>}
+          <button
+            name="intent"
+            value="now"
+            disabled={pending || issues.some((i) => !i.startsWith("A data"))}
+            className="rounded-lg border border-indigo-600 px-4 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-40"
+          >
+            Publicar agora
+          </button>
+          <button
+            name="intent"
+            value="schedule"
+            disabled={pending || issues.length > 0 || !when}
+            title={!when ? "Escolha a data e a hora" : undefined}
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
+          >
+            Agendar
+          </button>
         </div>
-      </div>
-
-      <aside className="space-y-4">
-        <h3 className="text-sm font-medium text-slate-900">Prévia</h3>
-        {chosen.length === 0 && <p className="text-sm text-slate-500">Escolha uma conta para ver a prévia.</p>}
-        {chosen.some((a) => a.network === "INSTAGRAM") && (
-          <Preview kind="INSTAGRAM" account={chosen.find((a) => a.network === "INSTAGRAM")!} caption={caption} images={images} />
-        )}
-        {chosen.some((a) => a.network === "FACEBOOK") && (
-          <Preview kind="FACEBOOK" account={chosen.find((a) => a.network === "FACEBOOK")!} caption={caption} images={images} />
-        )}
-      </aside>
+      </footer>
     </form>
   );
 }
 
-function Preview({ kind, account, caption, images }: { kind: "FACEBOOK" | "INSTAGRAM"; account: Account; caption: string; images: string[] }) {
+function NetTag({ net }: { net: Net }) {
+  return (
+    <span className={`rounded px-1 text-[10px] font-bold ${net === "INSTAGRAM" ? "bg-pink-100 text-pink-700" : "bg-blue-100 text-blue-700"}`}>
+      {net === "INSTAGRAM" ? "IG" : "FB"}
+    </span>
+  );
+}
+
+function CaptionBox({
+  name,
+  value,
+  onChange,
+  nets,
+  placeholder,
+  fallbackLength,
+}: {
+  name: string;
+  value: string;
+  onChange: (v: string) => void;
+  nets: Net[];
+  placeholder: string;
+  fallbackLength?: number;
+}) {
+  const tags = countHashtags(value);
+  return (
+    <div>
+      <textarea
+        name={name}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        rows={6}
+        placeholder={placeholder}
+        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-indigo-500 focus:outline-none"
+      />
+      <div className="flex flex-wrap justify-end gap-3 text-xs text-slate-500">
+        {nets.map((n) => {
+          const len = value.length || fallbackLength || 0;
+          return (
+            <span key={n} className={len > LIMITS[n].chars ? "text-red-600" : ""}>
+              {LIMITS[n].label}: {len}/{LIMITS[n].chars}
+            </span>
+          );
+        })}
+        {nets.includes("INSTAGRAM") && <span className={tags > 30 ? "text-red-600" : ""}># {tags}/30</span>}
+        {nets.length === 0 && <span>{value.length} caracteres · # {tags}</span>}
+      </div>
+    </div>
+  );
+}
+
+function Thumb({
+  src,
+  kind,
+  isNew,
+  onRemove,
+  children,
+}: {
+  src: string;
+  kind: "IMAGE" | "VIDEO";
+  isNew?: boolean;
+  onRemove: () => void;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="relative">
+      {children}
+      {kind === "VIDEO" ? (
+        <video src={src} muted className={`h-20 w-20 rounded-lg bg-black object-cover ${isNew ? "ring-2 ring-indigo-200" : ""}`} />
+      ) : (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt="" className={`h-20 w-20 rounded-lg object-cover ${isNew ? "ring-2 ring-indigo-200" : ""}`} />
+      )}
+      {kind === "VIDEO" && <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1 text-[10px] text-white">vídeo</span>}
+      <button
+        type="button"
+        onClick={onRemove}
+        className="absolute -right-1 -top-1 h-5 w-5 rounded-full bg-slate-900 text-xs text-white"
+        aria-label="Remover"
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
+function Preview({
+  kind,
+  account,
+  caption,
+  media,
+  firstComment,
+}: {
+  kind: Net;
+  account: Account;
+  caption: string;
+  media: { src: string; kind: "IMAGE" | "VIDEO" }[];
+  firstComment: string;
+}) {
   const ig = kind === "INSTAGRAM";
+  const first = media[0];
+  const mediaEl = first && (
+    <div className="relative bg-black">
+      {first.kind === "VIDEO" ? (
+        <video src={first.src} muted controls className={`w-full object-cover ${ig ? "aspect-[9/16] max-h-[420px]" : "max-h-80"}`} />
+      ) : (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={first.src} alt="" className={`w-full object-cover ${ig ? "aspect-square" : "max-h-80"}`} />
+      )}
+      {media.length > 1 && (
+        <span className="absolute right-2 top-2 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white">1/{media.length}</span>
+      )}
+    </div>
+  );
   const head = (
     <div className="flex items-center gap-2 p-3">
       {account.avatarUrl ? (
@@ -166,24 +505,33 @@ function Preview({ kind, account, caption, images }: { kind: "FACEBOOK" | "INSTA
         <div className="h-8 w-8 rounded-full bg-slate-200" />
       )}
       <span className="text-sm font-semibold text-slate-900">{account.name}</span>
-      <span className="ml-auto text-xs text-slate-400">{ig ? "Instagram" : "Facebook"}</span>
     </div>
   );
-  const media = images.length > 0 && (
-    <div className="relative">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={images[0]} alt="" className={`w-full object-cover ${ig ? "aspect-square" : "max-h-80"}`} />
-      {images.length > 1 && (
-        <span className="absolute right-2 top-2 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white">1/{images.length}</span>
-      )}
-    </div>
+  const text = (
+    <p className="whitespace-pre-wrap break-words px-3 py-2 text-sm text-slate-800">
+      {ig && <b>{account.name} </b>}
+      {caption || <span className="text-slate-400">(sem texto)</span>}
+    </p>
   );
-  const text = <p className="whitespace-pre-wrap px-3 py-2 text-sm text-slate-800">{ig ? <><b>{account.name}</b> {caption}</> : caption}</p>;
   return (
-    <div className="overflow-hidden rounded-xl border bg-white">
+    <div className="overflow-hidden rounded-xl border bg-white shadow-sm">
       {head}
-      {ig ? <>{media}{text}</> : <>{text}{media}</>}
-      {ig && images.length === 0 && <p className="px-3 pb-3 text-xs text-red-600">O Instagram precisa de pelo menos uma imagem.</p>}
+      {ig ? (
+        <>
+          {mediaEl}
+          {text}
+        </>
+      ) : (
+        <>
+          {text}
+          {mediaEl}
+        </>
+      )}
+      {firstComment && (
+        <p className="border-t px-3 py-2 text-xs text-slate-600">
+          <b>{account.name}</b> {firstComment}
+        </p>
+      )}
     </div>
   );
 }
