@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Link de conexão inválido ou expirado" }, { status: 400 });
   }
 
-  const back = new URL(`/dashboard/brands/${brandId}`, req.url);
+  const back = new URL(`/dashboard/brands/${brandId}/accounts`, req.url);
   const code = params.get("code");
   if (!code) {
     back.searchParams.set("meta", "cancelado");
@@ -33,14 +33,15 @@ export async function GET(req: NextRequest) {
     const userToken = await exchangeCodeForUserToken(code);
     const pages = await listPages(userToken.access_token);
     for (const p of pages) {
-      await upsertAccount(brandId, "FACEBOOK", p.id, p.name, p.picture?.data?.url, p.access_token);
+      await upsertAccount(brandId, "FACEBOOK", p.id, null, p.name, p.picture?.data?.url, p.access_token);
       const ig = p.instagram_business_account;
       if (ig) {
         // A publicação no Instagram usa o token da Página vinculada.
-        await upsertAccount(brandId, "INSTAGRAM", ig.id, ig.username ?? p.name, ig.profile_picture_url, p.access_token);
+        await upsertAccount(brandId, "INSTAGRAM", ig.id, p.id, ig.username ?? p.name, ig.profile_picture_url, p.access_token);
       }
     }
-    back.searchParams.set("meta", pages.length ? "ok" : "sem-paginas");
+    if (pages.length) back.pathname += "/select";
+    else back.searchParams.set("meta", "sem-paginas");
   } catch (err) {
     console.error(err);
     back.searchParams.set("meta", "erro");
@@ -52,11 +53,12 @@ async function upsertAccount(
   brandId: string,
   network: "FACEBOOK" | "INSTAGRAM",
   externalId: string,
+  parentExternalId: string | null,
   name: string,
   avatarUrl: string | undefined,
   token: string,
 ) {
-  const data = { name, avatarUrl: avatarUrl ?? null, accessToken: encrypt(token), tokenExpiresAt: null };
+  const data = { name, parentExternalId, avatarUrl: avatarUrl ?? null, accessToken: encrypt(token), tokenExpiresAt: null };
   await db.socialAccount.upsert({
     where: { network_externalId_brandId: { network, externalId, brandId } },
     create: { brandId, network, externalId, ...data },

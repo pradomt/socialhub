@@ -1,0 +1,100 @@
+import "server-only";
+import { graphGet, graphPost } from "./graph";
+
+export type PublishImage = { data: Buffer; type: string };
+
+async function uploadPagePhoto(pageId: string, token: string, img: PublishImage, extra: Record<string, string>) {
+  const form = new FormData();
+  form.set("access_token", token);
+  for (const [k, v] of Object.entries(extra)) form.set(k, v);
+  form.set("source", new Blob([new Uint8Array(img.data)], { type: img.type }), "image");
+  return graphPost<{ id: string; post_id?: string }>(`/${pageId}/photos`, form);
+}
+
+// Publica na Página do Facebook. Retorna o id do post criado.
+export async function publishToFacebook(pageId: string, token: string, caption: string, images: PublishImage[]) {
+  if (images.length === 0) {
+    const r = await graphPost<{ id: string }>(`/${pageId}/feed`, { access_token: token, message: caption });
+    return r.id;
+  }
+  if (images.length === 1) {
+    const r = await uploadPagePhoto(pageId, token, images[0], { caption });
+    return r.post_id ?? r.id;
+  }
+  // Várias imagens: sobe cada uma sem publicar e cria um post com todas.
+  const ids: string[] = [];
+  for (const img of images) ids.push((await uploadPagePhoto(pageId, token, img, { published: "false" })).id);
+  const body: Record<string, string> = { access_token: token, message: caption };
+  ids.forEach((id, i) => (body[`attached_media[${i}]`] = JSON.stringify({ media_fbid: id })));
+  const r = await graphPost<{ id: string }>(`/${pageId}/feed`, body);
+  return r.id;
+}
+
+// O Instagram precisa baixar a imagem de uma URL pública. Como o site pode estar
+// rodando no computador (localhost), subimos a imagem na Página vinculada sem
+// publicar e usamos o endereço que o próprio Facebook gera.
+async function publicImageUrl(pageId: string, token: string, img: PublishImage) {
+  const { id } = await uploadPagePhoto(pageId, token, img, { published: "false", temporary: "true" });
+  const photo = await graphGet<{ images: { source: string; width: number }[] }>(`/${id}`, {
+    access_token: token,
+    fields: "images",
+  });
+  const best = [...photo.images].sort((a, b) => b.width - a.width)[0];
+  if (!best) throw new Error("Não foi possível preparar a imagem para o Instagram");
+  return best.source;
+}
+
+async function waitContainer(id: string, token: string) {
+  for (let i = 0; i < 20; i++) {
+    const r = await graphGet<{ status_code?: string; status?: string }>(`/${id}`, {
+      access_token: token,
+      fields: "status_code,status",
+    });
+    if (r.status_code === "FINISHED" || r.status_code === undefined) return;
+    if (r.status_code === "ERROR" || r.status_code === "EXPIRED") {
+      throw new Error(`Instagram recusou a mídia: ${r.status ?? r.status_code}`);
+    }
+    await new Promise((res) => setTimeout(res, 3000));
+  }
+  throw new Error("Instagram demorou demais para processar a mídia");
+}
+
+// Publica no Instagram profissional. Retorna o id da mídia publicada.
+export async function publishToInstagram(
+  igId: string,
+  pageId: string,
+  token: string,
+  caption: string,
+  images: PublishImage[],
+) {
+  if (images.length === 0) throw new Error("O Instagram exige pelo menos uma imagem");
+  const urls: string[] = [];
+  for (const img of images) urls.push(await publicImageUrl(pageId, token, img));
+
+  let creationId: string;
+  if (urls.length === 1) {
+    creationId = (await graphPost<{ id: string }>(`/${igId}/media`, { access_token: token, image_url: urls[0], caption })).id;
+  } else {
+    const children: string[] = [];
+    for (const url of urls) {
+      const c = await graphPost<{ id: string }>(`/${igId}/media`, {
+        access_token: token,
+        image_url: url,
+        is_carousel_item: "true",
+      });
+      children.push(c.id);
+    }
+    for (const c of children) await waitContainer(c, token);
+    creationId = (
+      await graphPost<{ id: string }>(`/${igId}/media`, {
+        access_token: token,
+        media_type: "CAROUSEL",
+        children: children.join(","),
+        caption,
+      })
+    ).id;
+  }
+  await waitContainer(creationId, token);
+  const r = await graphPost<{ id: string }>(`/${igId}/media_publish`, { access_token: token, creation_id: creationId });
+  return r.id;
+}

@@ -55,6 +55,8 @@ model SocialAccount {
   brandId        String
   network        Network
   externalId     String
+  // Para contas do Instagram: id da Página do Facebook vinculada (usada para subir mídia).
+  parentExternalId String?
   name           String
   avatarUrl      String?
   accessToken    String // criptografado (AES-256-GCM), ver src/lib/crypto.ts

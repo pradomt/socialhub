@@ -1,7 +1,8 @@
 import "server-only";
 
 const VERSION = process.env.META_GRAPH_VERSION || "v23.0";
-export const GRAPH = `https://graph.facebook.com/${VERSION}`;
+// META_GRAPH_URL só é usado em testes, para apontar para um servidor falso.
+export const GRAPH = process.env.META_GRAPH_URL || `https://graph.facebook.com/${VERSION}`;
 
 // Permissões pedidas no login da Meta. Em modo desenvolvimento funcionam
 // para quem tem papel no app (admin/desenvolvedor/testador), sem App Review.
@@ -31,6 +32,20 @@ export async function graphGet<T>(path: string, params: Record<string, string>):
   const json = await res.json();
   if (!res.ok || json.error) {
     throw new Error(`Meta API: ${json.error?.message ?? res.statusText}`);
+  }
+  return json as T;
+}
+
+// POST na Graph API. Aceita campos simples ou um FormData (para upload de arquivo).
+export async function graphPost<T>(path: string, body: Record<string, string> | FormData): Promise<T> {
+  const res = await fetch(`${GRAPH}${path}`, {
+    method: "POST",
+    body: body instanceof FormData ? body : new URLSearchParams(body),
+    cache: "no-store",
+  });
+  const json = await res.json();
+  if (!res.ok || json.error) {
+    throw new Error(`Meta API: ${json.error?.error_user_msg ?? json.error?.message ?? res.statusText}`);
   }
   return json as T;
 }

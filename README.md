@@ -9,20 +9,32 @@ Primeira versão: **Instagram** e **Facebook** (via API da Meta).
 - [x] Login por e-mail e senha, sessão em cookie assinado
 - [x] Marcas (cada marca agrupa contas sociais; vários usuários por marca)
 - [x] Conectar Instagram e Facebook (OAuth da Meta, tokens criptografados)
-- [ ] Editor de post com mídia e prévia por rede
-- [ ] Calendário com rascunhos e agendamento
-- [ ] Worker de publicação (fila de jobs)
+- [x] Escolher quais Páginas/Instagrams ficam em cada marca
+- [x] Editor de post com imagens (carrossel), prévia por rede, rascunho, agendar ou publicar agora
+- [x] Calendário mensal com rascunhos e agendamentos
+- [x] Publicação automática no horário (agendador interno a cada 30s)
 - [ ] Analytics: seguidores, alcance e engajamento
 
 ## Rodando localmente
 
 ```bash
-cp .env.example .env          # ajuste SESSION_SECRET
-docker compose up -d          # sobe o PostgreSQL
+cp .env.example .env          # ajuste SESSION_SECRET, TOKEN_ENCRYPTION_KEY e o app da Meta
 npm install
-npm run db:migrate            # cria as tabelas
+npm run db:local              # banco próprio do SocialHub (pasta .localdb, porta 5434); deixe aberto
+                              # (ou use docker compose up -d e a porta 5432)
+npm run db:deploy             # cria/atualiza as tabelas
 npm run dev                   # http://localhost:3000
 ```
+
+Com o banco local, use `DATABASE_URL="postgresql://postgres:postgres@localhost:5434/socialhub"`.
+O agendador roda junto com o site: enquanto `npm run dev` estiver aberto, os posts saem no horário.
+
+### Como funciona a publicação
+
+- **Facebook:** texto puro vai para o feed. Uma imagem vira foto, e várias imagens viram um post com todas.
+- **Instagram:** a API exige uma URL pública da imagem. Como o site pode rodar em `localhost`, a imagem é
+  enviada antes para a Página vinculada, sem publicar, e o Instagram usa o endereço gerado pelo Facebook.
+  Com 2 a 10 imagens, vira carrossel.
 
 ## Estrutura
 
