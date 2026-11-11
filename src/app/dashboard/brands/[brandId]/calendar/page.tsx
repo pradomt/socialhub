@@ -84,7 +84,7 @@ export default async function CalendarPage({
     db.post.findMany({
       where,
       include: {
-        targets: { include: { account: { select: { network: true, name: true } } } },
+        targets: { include: { account: { select: { network: true, name: true } } } }, // inclui kind
         media: { take: 1, orderBy: { position: "asc" } },
       },
       orderBy: { scheduledAt: "asc" },
@@ -112,6 +112,10 @@ export default async function CalendarPage({
 
   const card = (p: P, compact = false) => {
     const nets = new Set(p.targets.map((t) => t.account.network));
+    const kindOf = (n: string) => {
+      const k = p.targets.find((t) => t.account.network === n)?.kind;
+      return k === "REEL" ? " Reel" : k === "STORY" ? " Story" : "";
+    };
     const editable = p.status === "DRAFT" || p.status === "SCHEDULED" || p.status === "FAILED";
     const local = utcToZonedInput(p.scheduledAt!, tz);
     const thumb = p.media[0];
@@ -131,8 +135,8 @@ export default async function CalendarPage({
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1">
             <b className="text-slate-900">{formatTime(p.scheduledAt!, tz)}</b>
-            {nets.has("INSTAGRAM") && <span className="rounded bg-pink-100 px-0.5 text-[9px] font-bold text-pink-700">IG</span>}
-            {nets.has("FACEBOOK") && <span className="rounded bg-blue-100 px-0.5 text-[9px] font-bold text-blue-700">FB</span>}
+            {nets.has("INSTAGRAM") && <span className="rounded bg-pink-100 px-0.5 text-[9px] font-bold text-pink-700">IG{kindOf("INSTAGRAM")}</span>}
+            {nets.has("FACEBOOK") && <span className="rounded bg-blue-100 px-0.5 text-[9px] font-bold text-blue-700">FB{kindOf("FACEBOOK")}</span>}
             {p.notes && <span title="Tem notas">📝</span>}
           </span>
           <span className="block truncate text-slate-600">{p.caption || "(sem texto)"}</span>

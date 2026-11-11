@@ -36,7 +36,7 @@ export async function PostEditor({
       media: [],
       firstComment: "",
       notes: "",
-      fbKind: "REEL",
+      kinds: {},
     };
     return (
       <Composer
@@ -65,7 +65,7 @@ export async function PostEditor({
           <span className="text-sm text-slate-900">{t.account.name}</span>
           <span className="text-xs text-slate-500">
             {networkLabel(t.account.network)}
-            {t.kind === "REEL" ? " · Reel" : ""}
+            {t.kind === "REEL" ? " · Reel" : t.kind === "STORY" ? " · Story" : ""}
           </span>
           <span className="ml-auto">
             <StatusBadge status={t.status} />
@@ -131,7 +131,8 @@ export async function PostEditor({
 
   const captions: ComposerInitial["captions"] = {};
   for (const t of post.targets) if (t.caption) captions[t.account.network] = t.caption;
-  const fbTarget = post.targets.find((t) => t.account.network === "FACEBOOK");
+  const kinds: ComposerInitial["kinds"] = {};
+  for (const t of post.targets) kinds[t.account.network] = t.kind;
   return (
     <div className="flex max-h-[90vh] flex-col">
       {post.status !== "DRAFT" && (
@@ -156,7 +157,7 @@ export async function PostEditor({
             media: post.media.map((m) => ({ id: m.id, src: `/media/${m.url}`, kind: m.type })),
             firstComment: post.firstComment ?? "",
             notes: post.notes ?? "",
-            fbKind: fbTarget?.kind ?? "REEL",
+            kinds,
           }}
         />
       </div>

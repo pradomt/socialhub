@@ -50,7 +50,10 @@ export async function savePost(
         INSTAGRAM: String(form.get("caption_INSTAGRAM") ?? "").trim(),
       }
     : {};
-  const fbKind = form.get("fbKind") === "REEL" ? "REEL" : "POST";
+  const kindOf = (n: Network) => {
+    const v = form.get(`kind_${n}`);
+    return v === "REEL" || v === "STORY" ? v : "POST";
+  };
   const firstComment = String(form.get("firstComment") ?? "").trim() || null;
   const notes = String(form.get("notes") ?? "").trim() || null;
   const accountIds = form.getAll("accounts").map(String);
@@ -89,11 +92,17 @@ export async function savePost(
     if (accounts.length === 0) return { error: "Escolha pelo menos uma conta" };
     for (const net of new Set(accounts.map((a) => a.network))) {
       const text = netCaption[net] || caption;
-      if (!text && !hasMedia) return { error: "Escreva um texto ou adicione uma mídia" };
-      if (text.length > LIMITS[net].chars) return { error: `O texto passa do limite de ${LIMITS[net].chars} caracteres do ${LIMITS[net].label}` };
-      if (net === "INSTAGRAM") {
-        if (!hasMedia) return { error: "O Instagram exige uma imagem ou um vídeo" };
-        if (countHashtags(text) > LIMITS.INSTAGRAM.hashtags) return { error: "O Instagram aceita no máximo 30 hashtags" };
+      const kind = kindOf(net);
+      const L = LIMITS[net].label;
+      if (kind === "REEL" && (videos !== 1 || imageCount)) return { error: `${L} Reel precisa de exatamente 1 vídeo` };
+      if (kind === "STORY" && videos + imageCount !== 1) return { error: `${L} Story precisa de exatamente 1 imagem ou 1 vídeo` };
+      if (kind === "POST" && net === "INSTAGRAM" && (imageCount === 0 || videos)) {
+        return { error: "Instagram Feed precisa de imagens (vídeo vai como Reel)" };
+      }
+      if (kind === "POST" && net === "FACEBOOK" && !text && !hasMedia) return { error: "Escreva um texto ou adicione uma mídia" };
+      if (kind !== "STORY") {
+        if (text.length > LIMITS[net].chars) return { error: `O texto passa do limite de ${LIMITS[net].chars} caracteres do ${L}` };
+        if (net === "INSTAGRAM" && countHashtags(text) > LIMITS.INSTAGRAM.hashtags) return { error: "O Instagram aceita no máximo 30 hashtags" };
       }
     }
     if (intent === "schedule") {
@@ -120,7 +129,7 @@ export async function savePost(
         status: "SCHEDULED" as const,
         error: null,
         caption: netCaption[a.network] || null,
-        kind: a.network === "FACEBOOK" ? fbKind : videos ? "REEL" : "POST",
+        kind: kindOf(a.network),
       } as const;
       await tx.postTarget.upsert({
         where: { postId_accountId: { postId: post.id, accountId: a.id } },

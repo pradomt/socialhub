@@ -12,10 +12,11 @@ Primeira versão: **Instagram** e **Facebook** (via API da Meta).
 - [x] Escolher quais Páginas/Instagrams ficam em cada marca
 - [x] Editor de post com imagens (carrossel), prévia por rede, rascunho, agendar ou publicar agora
 - [x] Planejador: visões Dia, Semana, Mês e Lista, clicar no horário para criar, arrastar para reagendar, filtros e busca
-- [x] Janela de criação: tipo por rede (post, carrossel, Reel), legenda por rede, contadores, primeiro comentário, notas, validação ao vivo
+- [x] Janela de criação: tipo por rede (Instagram Feed/Reel/Story, Facebook Post/Reel/Story), legenda por rede, contadores, primeiro comentário, notas, validação ao vivo
 - [x] Vídeo/Reels no Facebook e Instagram (upload direto, sem URL pública)
 - [x] Publicação automática no horário (agendador interno a cada 30s)
 - [ ] Analytics: seguidores, alcance e engajamento
+- [ ] YouTube (Shorts) e TikTok
 - [ ] Mapa de melhor horário, aprovação, biblioteca, filas automáticas, lixeira
 
 ## Rodando localmente

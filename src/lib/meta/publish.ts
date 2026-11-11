@@ -166,3 +166,49 @@ export async function publishInstagramReel(igId: string, token: string, caption:
 export async function postComment(objectId: string, token: string, message: string) {
   await graphPost(`/${objectId}/comments`, { access_token: token, message });
 }
+
+// Story no Instagram: uma imagem (via URL pública gerada pela Página) ou um vídeo (upload direto).
+export async function publishInstagramStory(
+  igId: string,
+  pageId: string,
+  token: string,
+  media: PublishImage,
+  isVideo: boolean,
+) {
+  let containerId: string;
+  if (isVideo) {
+    const c = await graphPost<{ id: string; uri: string }>(`/${igId}/media`, {
+      access_token: token,
+      media_type: "STORIES",
+      upload_type: "resumable",
+    });
+    await uploadBinary(c.uri, token, media);
+    containerId = c.id;
+    await waitContainer(containerId, token, 60);
+  } else {
+    const url = await publicImageUrl(pageId, token, media);
+    containerId = (await graphPost<{ id: string }>(`/${igId}/media`, { access_token: token, media_type: "STORIES", image_url: url })).id;
+    await waitContainer(containerId, token);
+  }
+  return (await graphPost<{ id: string }>(`/${igId}/media_publish`, { access_token: token, creation_id: containerId })).id;
+}
+
+// Story na Página do Facebook: foto (photo_stories) ou vídeo (video_stories em 3 fases).
+export async function publishFacebookStory(pageId: string, token: string, media: PublishImage, isVideo: boolean) {
+  if (!isVideo) {
+    const { id } = await uploadPagePhoto(pageId, token, media, { published: "false" });
+    const r = await graphPost<{ post_id?: string; id?: string }>(`/${pageId}/photo_stories`, { access_token: token, photo_id: id });
+    return r.post_id ?? r.id ?? id;
+  }
+  const start = await graphPost<{ video_id: string; upload_url: string }>(`/${pageId}/video_stories`, {
+    access_token: token,
+    upload_phase: "start",
+  });
+  await uploadBinary(start.upload_url, token, media);
+  const r = await graphPost<{ post_id?: string }>(`/${pageId}/video_stories`, {
+    access_token: token,
+    upload_phase: "finish",
+    video_id: start.video_id,
+  });
+  return r.post_id ?? start.video_id;
+}

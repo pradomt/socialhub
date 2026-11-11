@@ -18,7 +18,23 @@ export type ComposerInitial = {
   media: ExistingMedia[];
   firstComment: string;
   notes: string;
-  fbKind: "POST" | "REEL";
+  kinds: Partial<Record<Net, Kind>>;
+};
+
+export type Kind = "POST" | "REEL" | "STORY";
+
+// Tipos de publicação por rede (rótulo e o que cada um exige).
+const KINDS: Record<Net, { value: Kind; label: string; hint: string }[]> = {
+  INSTAGRAM: [
+    { value: "POST", label: "Feed", hint: "1 a 10 imagens (2+ vira carrossel)" },
+    { value: "REEL", label: "Reel", hint: "1 vídeo vertical" },
+    { value: "STORY", label: "Story", hint: "1 imagem ou 1 vídeo, sem legenda" },
+  ],
+  FACEBOOK: [
+    { value: "POST", label: "Post", hint: "texto, fotos ou 1 vídeo" },
+    { value: "REEL", label: "Reel", hint: "1 vídeo vertical" },
+    { value: "STORY", label: "Story", hint: "1 imagem ou 1 vídeo, sem legenda" },
+  ],
 };
 
 type Props = {
@@ -45,7 +61,10 @@ export function Composer({ action, accounts, initial, returnTo, closeHref, title
   const [when, setWhen] = useState(initial.scheduledAt);
   const [firstComment, setFirstComment] = useState(initial.firstComment);
   const [notes, setNotes] = useState(initial.notes);
-  const [fbKind, setFbKind] = useState(initial.fbKind);
+  const [kinds, setKinds] = useState<Record<Net, Kind>>({
+    INSTAGRAM: initial.kinds.INSTAGRAM ?? "POST",
+    FACEBOOK: initial.kinds.FACEBOOK ?? "POST",
+  });
   const [previewNet, setPreviewNet] = useState<Net>("INSTAGRAM");
   const [dirty, setDirty] = useState(false);
   const touch = <T,>(fn: (v: T) => void) => (v: T) => {
@@ -74,10 +93,17 @@ export function Composer({ action, accounts, initial, returnTo, closeHref, title
   if (imageCount > 10) issues.push("Use no máximo 10 imagens.");
   for (const n of nets) {
     const t = textFor(n);
-    if (!t && allMedia.length === 0) issues.push(`${LIMITS[n].label}: escreva um texto ou adicione uma mídia.`);
-    if (t.length > LIMITS[n].chars) issues.push(`${LIMITS[n].label}: texto acima de ${LIMITS[n].chars} caracteres.`);
-    if (n === "INSTAGRAM" && allMedia.length === 0) issues.push("Instagram: adicione uma imagem ou um vídeo.");
-    if (n === "INSTAGRAM" && countHashtags(t) > 30) issues.push("Instagram: no máximo 30 hashtags.");
+    const L = LIMITS[n].label;
+    const k = kinds[n];
+    if (k === "REEL" && (videoCount !== 1 || imageCount)) issues.push(`${L} Reel: adicione exatamente 1 vídeo (sem imagens).`);
+    if (k === "STORY" && allMedia.length !== 1) issues.push(`${L} Story: use exatamente 1 imagem ou 1 vídeo.`);
+    if (k === "POST" && n === "INSTAGRAM") {
+      if (imageCount === 0) issues.push("Instagram Feed: adicione pelo menos uma imagem.");
+      if (videoCount) issues.push("Instagram Feed: vídeo no Instagram é publicado como Reel. Mude o tipo para Reel.");
+    }
+    if (k === "POST" && n === "FACEBOOK" && !t && allMedia.length === 0) issues.push("Facebook Post: escreva um texto ou adicione uma mídia.");
+    if (k !== "STORY" && t.length > LIMITS[n].chars) issues.push(`${L}: texto acima de ${LIMITS[n].chars} caracteres.`);
+    if (k !== "STORY" && n === "INSTAGRAM" && countHashtags(t) > 30) issues.push("Instagram: no máximo 30 hashtags.");
   }
   const pastDate = when && new Date(when).getTime() < Date.now() - 60_000;
   if (pastDate) issues.push("A data escolhida já passou.");
@@ -168,33 +194,32 @@ export function Composer({ action, accounts, initial, returnTo, closeHref, title
 
           {/* Tipo por rede */}
           {nets.length > 0 && (
-            <div className="flex flex-wrap gap-4 rounded-lg bg-slate-50 px-3 py-2 text-sm">
-              {nets.includes("INSTAGRAM") && (
-                <span className="text-slate-700">
-                  <NetTag net="INSTAGRAM" /> {videoCount ? "Reel" : imageCount > 1 ? "Carrossel" : "Post"}
-                </span>
-              )}
-              {nets.includes("FACEBOOK") && (
-                <span className="flex items-center gap-2 text-slate-700">
-                  <NetTag net="FACEBOOK" />
-                  {videoCount ? (
-                    <select
-                      name="fbKind"
-                      value={fbKind}
-                      onChange={(e) => touch(setFbKind)(e.target.value as "POST" | "REEL")}
-                      className="rounded border border-slate-300 bg-white px-2 py-0.5"
-                    >
-                      <option value="REEL">Reel</option>
-                      <option value="POST">Vídeo no feed</option>
-                    </select>
-                  ) : (
-                    <>
-                      <input type="hidden" name="fbKind" value="POST" />
-                      {imageCount > 1 ? "Post com várias fotos" : imageCount ? "Post com foto" : "Post de texto"}
-                    </>
-                  )}
-                </span>
-              )}
+            <div className="space-y-2 rounded-lg bg-slate-50 p-3">
+              <span className="text-sm font-medium text-slate-900">Tipo de publicação</span>
+              {nets.map((n) => (
+                <div key={n} className="flex flex-wrap items-center gap-2 text-sm">
+                  <input type="hidden" name={`kind_${n}`} value={kinds[n]} />
+                  <span className="w-24 shrink-0 text-slate-700">
+                    <NetTag net={n} /> {LIMITS[n].label}
+                  </span>
+                  <div className="flex overflow-hidden rounded-lg border bg-white">
+                    {KINDS[n].map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => touch(setKinds)({ ...kinds, [n]: opt.value })}
+                        className={`px-3 py-1 ${kinds[n] === opt.value ? "bg-indigo-600 text-white" : "text-slate-700 hover:bg-slate-50"}`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="text-xs text-slate-500">
+                    {KINDS[n].find((o) => o.value === kinds[n])?.hint}
+                    {n === "INSTAGRAM" && kinds[n] === "POST" && imageCount > 1 ? " · carrossel" : ""}
+                  </span>
+                </div>
+              ))}
             </div>
           )}
 
@@ -332,9 +357,10 @@ export function Composer({ action, accounts, initial, returnTo, closeHref, title
             <Preview
               kind={activePreview}
               account={chosen.find((a) => a.network === activePreview)!}
-              caption={textFor(activePreview)}
+              caption={kinds[activePreview] === "STORY" ? "" : textFor(activePreview)}
               media={allMedia}
-              firstComment={firstComment}
+              firstComment={kinds[activePreview] === "STORY" ? "" : firstComment}
+              postKind={kinds[activePreview]}
             />
           ) : (
             <p className="text-sm text-slate-500">Escolha uma conta para ver a prévia.</p>
@@ -474,7 +500,9 @@ function Preview({
   caption,
   media,
   firstComment,
+  postKind,
 }: {
+  postKind: Kind;
   kind: Net;
   account: Account;
   caption: string;
@@ -483,13 +511,14 @@ function Preview({
 }) {
   const ig = kind === "INSTAGRAM";
   const first = media[0];
+  const vertical = postKind !== "POST";
   const mediaEl = first && (
     <div className="relative bg-black">
       {first.kind === "VIDEO" ? (
-        <video src={first.src} muted controls className={`w-full object-cover ${ig ? "aspect-[9/16] max-h-[420px]" : "max-h-80"}`} />
+        <video src={first.src} muted controls className={`w-full object-cover ${vertical ? "mx-auto aspect-[9/16] max-h-[420px]" : ig ? "aspect-square" : "max-h-80"}`} />
       ) : (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={first.src} alt="" className={`w-full object-cover ${ig ? "aspect-square" : "max-h-80"}`} />
+        <img src={first.src} alt="" className={`w-full object-cover ${vertical ? "mx-auto aspect-[9/16] max-h-[420px]" : ig ? "aspect-square" : "max-h-80"}`} />
       )}
       {media.length > 1 && (
         <span className="absolute right-2 top-2 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white">1/{media.length}</span>
@@ -505,9 +534,12 @@ function Preview({
         <div className="h-8 w-8 rounded-full bg-slate-200" />
       )}
       <span className="text-sm font-semibold text-slate-900">{account.name}</span>
+      <span className="ml-auto rounded bg-slate-100 px-1.5 text-[11px] text-slate-600">
+        {postKind === "STORY" ? "Story" : postKind === "REEL" ? "Reel" : ig ? (media.length > 1 ? "Carrossel" : "Feed") : "Post"}
+      </span>
     </div>
   );
-  const text = (
+  const text = postKind === "STORY" ? null : (
     <p className="whitespace-pre-wrap break-words px-3 py-2 text-sm text-slate-800">
       {ig && <b>{account.name} </b>}
       {caption || <span className="text-slate-400">(sem texto)</span>}

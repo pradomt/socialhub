@@ -3,7 +3,9 @@ import { decrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import {
   postComment,
+  publishFacebookStory,
   publishFacebookVideo,
+  publishInstagramStory,
   publishInstagramReel,
   publishToFacebook,
   publishToInstagram,
@@ -35,7 +37,14 @@ export async function publishPost(postId: string) {
     try {
       const token = decrypt(acc.accessToken);
       let externalId: string;
-      if (acc.network === "FACEBOOK") {
+      const single = video ?? images[0];
+      if (target.kind === "STORY") {
+        if (!single) throw new Error("Story precisa de uma imagem ou um vídeo");
+        externalId =
+          acc.network === "FACEBOOK"
+            ? await publishFacebookStory(acc.externalId, token, single, !!video)
+            : await publishInstagramStory(acc.externalId, acc.parentExternalId ?? "", token, single, !!video);
+      } else if (acc.network === "FACEBOOK") {
         externalId = video
           ? await publishFacebookVideo(acc.externalId, token, caption, video, target.kind === "REEL")
           : await publishToFacebook(acc.externalId, token, caption, images);
@@ -45,7 +54,8 @@ export async function publishPost(postId: string) {
           : await publishToInstagram(acc.externalId, acc.parentExternalId ?? "", token, caption, images);
       }
       let warning: string | null = null;
-      if (post.firstComment) {
+      // Stories não aceitam comentários.
+      if (post.firstComment && target.kind !== "STORY") {
         try {
           await postComment(externalId, token, post.firstComment);
         } catch (err) {

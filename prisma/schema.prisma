@@ -110,9 +110,11 @@ model Media {
   post     Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
 }
 
+// POST = Feed (Instagram: imagem/carrossel; Facebook: post de texto/foto/vídeo)
 enum TargetKind {
   POST
   REEL
+  STORY
 }
 
 // Um post pode ir para várias contas; cada destino tem seu próprio resultado.
