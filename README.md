@@ -41,6 +41,18 @@ O agendador roda junto com o site: enquanto `npm run dev` estiver aberto, os pos
 - **Vídeo:** um vídeo vira Reel no Instagram (upload "resumable") e Reel ou vídeo no feed do Facebook.
 - **Primeiro comentário:** exige as permissões `instagram_manage_comments` e `pages_manage_engagement` no app da Meta.
 
+## Configurar o app da Meta
+
+Em developers.facebook.com → seu app → **Casos de uso**, adicione as permissões abaixo (em modo
+desenvolvimento não precisa de análise da Meta, basta ter papel no app):
+
+- **Gerenciar tudo na sua Página:** `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`,
+  `read_insights`, `business_management`, `pages_manage_engagement`, `pages_read_user_content`
+- **Instagram (configuração com login do Facebook):** `instagram_basic`, `instagram_content_publish`,
+  `instagram_manage_insights`, `instagram_manage_comments`
+
+Depois de mudar permissões, clique em **Atualizar conexão** na aba Contas da marca.
+
 ## Estrutura
 
 - `prisma/schema.prisma` — modelo de dados (usuários, marcas, contas, posts, destinos, métricas)

@@ -18,6 +18,7 @@ export const META_SCOPES = [
   // Para publicar o "primeiro comentário".
   "instagram_manage_comments",
   "pages_manage_engagement",
+  "pages_read_user_content", // dependência de pages_manage_engagement
 ];
 
 export function metaConfig() {
