@@ -6,7 +6,15 @@ import { existsSync } from "node:fs";
 
 const port = Number(process.env.LOCAL_DB_PORT || 5434);
 const dir = ".localdb/data";
-const pg = new EmbeddedPostgres({ databaseDir: dir, user: "postgres", password: "postgres", port, persistent: true });
+const pg = new EmbeddedPostgres({
+  databaseDir: dir,
+  user: "postgres",
+  password: "postgres",
+  port,
+  persistent: true,
+  // UTF-8 explícito: no Windows o padrão seria WIN1252, que não aceita emojis.
+  initdbFlags: ["--encoding=UTF8", "--locale=C"],
+});
 
 if (!existsSync(dir)) await pg.initialise();
 await pg.start();
