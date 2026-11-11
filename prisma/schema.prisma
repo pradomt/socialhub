@@ -65,6 +65,10 @@ model SocialAccount {
   brand          Brand           @relation(fields: [brandId], references: [id], onDelete: Cascade)
   targets        PostTarget[]
   snapshots      AccountMetric[]
+  contents       ContentItem[]
+  // Última coleta de métricas (para o dashboard) e o erro, se houve.
+  metricsSyncedAt DateTime?
+  metricsError    String?
 
   @@unique([network, externalId, brandId])
 }
@@ -143,9 +147,41 @@ model AccountMetric {
   followers   Int?
   reach       Int?
   impressions Int?
+  // Visualizações (substituiu "impressões" na Meta), interações, visitas ao perfil.
+  views        Int?
+  interactions Int?
+  profileViews Int?
+  // Seguidores ganhos e perdidos no dia (quando a rede informa).
+  followsGained Int?
+  followsLost   Int?
   account     SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
   @@unique([accountId, date])
+}
+
+// Cada publicação da conta na rede (feita pelo SocialHub ou não), com as métricas mais recentes.
+model ContentItem {
+  id           String        @id @default(cuid())
+  accountId    String
+  externalId   String
+  // POST, IMAGE, CAROUSEL, VIDEO, REEL, STORY
+  type         String
+  caption      String?
+  permalink    String?
+  thumbnailUrl String?
+  publishedAt  DateTime
+  likes        Int?
+  comments     Int?
+  shares       Int?
+  saves        Int?
+  reach        Int?
+  views        Int?
+  interactions Int?
+  updatedAt    DateTime      @updatedAt
+  account      SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, externalId])
+  @@index([accountId, publishedAt])
 }
 
 model PostMetric {

@@ -7,6 +7,7 @@ export function BrandTabs({ brandId }: { brandId: string }) {
   const path = usePathname();
   const base = `/dashboard/brands/${brandId}`;
   const tabs = [
+    { href: `${base}/overview`, label: "Resumo" },
     { href: `${base}/calendar`, label: "Calendário" },
     { href: `${base}/accounts`, label: "Contas" },
   ];

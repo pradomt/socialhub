@@ -196,3 +196,11 @@ export async function retryPost(brandId: string, postId: string) {
   revalidatePath(`/dashboard/brands/${brandId}`, "layout");
   redirect(`/dashboard/brands/${brandId}/posts/${postId}`);
 }
+
+// Busca agora as métricas de todas as contas da marca (botão "Atualizar" do Resumo).
+export async function refreshMetrics(brandId: string) {
+  await requireBrand(brandId);
+  const { syncBrand } = await import("@/lib/metrics");
+  await syncBrand(brandId);
+  revalidatePath(`/dashboard/brands/${brandId}/overview`);
+}

@@ -15,7 +15,7 @@ export default async function BrandLayout({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <Link href="/dashboard" className="text-sm text-slate-500 hover:underline">← Marcas</Link>
+          <Link href="/dashboard?lista=1" className="text-sm text-slate-500 hover:underline">← Marcas</Link>
           <h1 className="text-2xl font-semibold text-slate-900">{brand.name}</h1>
         </div>
         <Link

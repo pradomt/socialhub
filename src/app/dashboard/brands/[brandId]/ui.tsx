@@ -4,6 +4,9 @@ export function networkLabel(n: Network) {
   return n === "INSTAGRAM" ? "Instagram" : "Facebook";
 }
 
+// Cores fixas por rede nos gráficos (sempre a mesma cor para a mesma rede).
+export const NET_COLOR: Record<Network, string> = { FACEBOOK: "#2a78d6", INSTAGRAM: "#eb6834" };
+
 export function AccountAvatar({ account, size = 8 }: { account: { avatarUrl: string | null; name: string }; size?: 6 | 8 }) {
   const cls = size === 6 ? "h-6 w-6" : "h-8 w-8";
   return account.avatarUrl ? (
