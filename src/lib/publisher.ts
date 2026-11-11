@@ -10,6 +10,7 @@ import {
   publishToFacebook,
   publishToInstagram,
 } from "@/lib/meta/publish";
+import { uploadVideo } from "@/lib/google/youtube";
 import { readUpload } from "@/lib/storage";
 
 // Publica um post em todas as contas de destino que ainda não foram publicadas.
@@ -38,7 +39,21 @@ export async function publishPost(postId: string) {
       const token = decrypt(acc.accessToken);
       let externalId: string;
       const single = video ?? images[0];
-      if (target.kind === "STORY") {
+      let warning: string | null = null;
+      if (acc.network === "YOUTUBE") {
+        if (!video) throw new Error("YouTube precisa de 1 vídeo");
+        // No YouTube o token salvo é o "refresh token" do Google.
+        const up = await uploadVideo(
+          token,
+          { title: target.title || caption.slice(0, 100) || "Vídeo", description: caption, privacy: target.privacy || "public", short: target.kind === "SHORT" },
+          video,
+        );
+        externalId = up.id;
+        if (up.privacy !== (target.privacy || "public")) {
+          warning = "Enviado, mas o YouTube deixou o vídeo como privado (projeto do Google ainda sem auditoria). Mude para público no YouTube Studio.";
+        }
+        if (post.firstComment) warning = [warning, "O primeiro comentário não é enviado no YouTube."].filter(Boolean).join(" ");
+      } else if (target.kind === "STORY") {
         if (!single) throw new Error("Story precisa de uma imagem ou um vídeo");
         externalId =
           acc.network === "FACEBOOK"
@@ -53,9 +68,8 @@ export async function publishPost(postId: string) {
           ? await publishInstagramReel(acc.externalId, token, caption, video)
           : await publishToInstagram(acc.externalId, acc.parentExternalId ?? "", token, caption, images);
       }
-      let warning: string | null = null;
       // Stories não aceitam comentários.
-      if (post.firstComment && target.kind !== "STORY") {
+      if (post.firstComment && target.kind !== "STORY" && acc.network !== "YOUTUBE") {
         try {
           await postComment(externalId, token, post.firstComment);
         } catch (err) {

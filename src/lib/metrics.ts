@@ -2,6 +2,7 @@ import "server-only";
 import type { SocialAccount } from "@prisma/client";
 import { decrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
+import { accessToken, dailyAnalytics, durationSeconds, myChannels, recentVideos } from "@/lib/google/youtube";
 import { graphGet } from "@/lib/meta/graph";
 
 // Coleta métricas das contas (Facebook e Instagram) e guarda um registro por dia.
@@ -279,6 +280,77 @@ async function syncFacebook(acc: SocialAccount, token: string, days: number) {
   }
 }
 
+// ---------- YouTube ----------
+
+async function syncYouTube(acc: SocialAccount, refreshToken: string, days: number) {
+  const token = await accessToken(refreshToken);
+  const today = utcDay(new Date());
+  const channel = (await myChannels(token)).find((c) => c.id === acc.externalId);
+  if (!channel) throw new Error("Canal não encontrado nesta conta Google");
+  const followers = channel.statistics?.hiddenSubscriberCount ? undefined : Number(channel.statistics?.subscriberCount ?? NaN);
+  const subs = Number.isFinite(followers) ? followers : undefined;
+  await db.accountMetric.upsert({
+    where: { accountId_date: { accountId: acc.id, date: today } },
+    create: { accountId: acc.id, date: today, followers: subs },
+    update: { followers: subs },
+  });
+
+  // Por dia (Analytics). Se a API de Analytics não estiver ativada, segue só com os vídeos.
+  const byDay = new Map<number, Daily>();
+  const since = new Date(today.getTime() - days * DAY);
+  let analyticsError: string | null = null;
+  try {
+    const rows = await dailyAnalytics(token, since.toISOString().slice(0, 10), today.toISOString().slice(0, 10));
+    for (const r of rows) {
+      const d = new Date(`${r.day}T00:00:00Z`);
+      put(byDay, d, "views", r.views);
+      put(byDay, d, "interactions", r.likes + r.comments + r.shares);
+      put(byDay, d, "followsGained", r.gained);
+      put(byDay, d, "followsLost", r.lost);
+    }
+    // Reconstrói inscritos dos dias anteriores a partir de ganhos e perdas.
+    if (subs !== undefined) {
+      let running = subs;
+      for (let i = 1; i <= days; i++) {
+        const t = today.getTime() - i * DAY;
+        const next = byDay.get(t + DAY);
+        if (i > 1) running -= (next?.followsGained ?? 0) - (next?.followsLost ?? 0);
+        const existing = await db.accountMetric.findUnique({ where: { accountId_date: { accountId: acc.id, date: new Date(t) } } });
+        if (existing?.followers == null) put(byDay, new Date(t), "followers", running);
+      }
+    }
+  } catch (err) {
+    analyticsError = err instanceof Error ? err.message : String(err);
+  }
+  await saveDaily(acc.id, byDay);
+
+  const uploads = channel.contentDetails?.relatedPlaylists?.uploads ?? acc.parentExternalId;
+  if (uploads) {
+    for (const v of await recentVideos(uploads, token)) {
+      const likes = v.statistics?.likeCount ? Number(v.statistics.likeCount) : null;
+      const comments = v.statistics?.commentCount ? Number(v.statistics.commentCount) : null;
+      const thumbs = v.snippet.thumbnails ?? {};
+      const data = {
+        type: durationSeconds(v.contentDetails?.duration) <= 180 ? "SHORT" : "VIDEO",
+        caption: v.snippet.title,
+        permalink: `https://www.youtube.com/watch?v=${v.id}`,
+        thumbnailUrl: (thumbs.medium ?? thumbs.default ?? Object.values(thumbs)[0])?.url ?? null,
+        publishedAt: new Date(v.snippet.publishedAt),
+        likes,
+        comments,
+        views: v.statistics?.viewCount ? Number(v.statistics.viewCount) : null,
+        interactions: (likes ?? 0) + (comments ?? 0),
+      };
+      await db.contentItem.upsert({
+        where: { accountId_externalId: { accountId: acc.id, externalId: v.id } },
+        create: { accountId: acc.id, externalId: v.id, ...data },
+        update: data,
+      });
+    }
+  }
+  if (analyticsError) throw new Error(`Inscritos e vídeos atualizados, mas faltam os números por dia: ${analyticsError}`);
+}
+
 // ---------- Entrada ----------
 
 export async function syncAccount(accountId: string) {
@@ -288,6 +360,7 @@ export async function syncAccount(accountId: string) {
   const days = acc.metricsSyncedAt ? REFRESH_DAYS : BACKFILL_DAYS;
   try {
     if (acc.network === "INSTAGRAM") await syncInstagram(acc, token, days);
+    else if (acc.network === "YOUTUBE") await syncYouTube(acc, token, days);
     else await syncFacebook(acc, token, days);
     await db.socialAccount.update({ where: { id: acc.id }, data: { metricsSyncedAt: new Date(), metricsError: null } });
   } catch (err) {

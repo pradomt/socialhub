@@ -65,7 +65,10 @@ export function DailyChart({
   const y = (v: number) => PAD.top + ih - ((v - min) / (max - min || 1)) * ih;
   const slot = iw / n;
   const bx = (i: number) => PAD.left + i * slot;
-  const ticks = [0, 0.5, 1].map((t) => min + (max - min) * t);
+  // Marcas do eixo sem repetir rótulo (ex.: 0 e 1 quando o máximo é 1).
+  const ticks = [0, 0.5, 1]
+    .map((t) => min + (max - min) * t)
+    .filter((t, i, arr) => arr.findIndex((o) => Math.round(o) === Math.round(t)) === i && (max - min >= 2 || Number.isInteger(t)));
   const labelEvery = Math.ceil(n / Math.max(2, Math.floor(W / 70)));
   const dayLabel = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 

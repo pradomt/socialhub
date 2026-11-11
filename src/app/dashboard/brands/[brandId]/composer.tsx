@@ -4,9 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { startTransition, useActionState, useEffect, useMemo, useState } from "react";
 import type { PostFormState } from "./actions";
-import { LIMITS, countHashtags } from "./limits";
+import { LIMITS, YT_PRIVACY, countHashtags } from "./limits";
 
-type Net = "FACEBOOK" | "INSTAGRAM";
+type Net = "FACEBOOK" | "INSTAGRAM" | "YOUTUBE";
 type Account = { id: string; name: string; network: Net; avatarUrl: string | null };
 type ExistingMedia = { id: string; src: string; kind: "IMAGE" | "VIDEO" };
 
@@ -19,9 +19,11 @@ export type ComposerInitial = {
   firstComment: string;
   notes: string;
   kinds: Partial<Record<Net, Kind>>;
+  ytTitle: string;
+  ytPrivacy: string;
 };
 
-export type Kind = "POST" | "REEL" | "STORY";
+export type Kind = "POST" | "REEL" | "STORY" | "SHORT" | "VIDEO";
 
 // Tipos de publicação por rede (rótulo e o que cada um exige).
 const KINDS: Record<Net, { value: Kind; label: string; hint: string }[]> = {
@@ -35,6 +37,10 @@ const KINDS: Record<Net, { value: Kind; label: string; hint: string }[]> = {
     { value: "REEL", label: "Reel", hint: "1 vídeo vertical" },
     { value: "STORY", label: "Story", hint: "1 imagem ou 1 vídeo, sem legenda" },
   ],
+  YOUTUBE: [
+    { value: "SHORT", label: "Short", hint: "1 vídeo vertical de até 3 min" },
+    { value: "VIDEO", label: "Vídeo", hint: "1 vídeo (horizontal ou longo)" },
+  ],
 };
 
 type Props = {
@@ -46,7 +52,7 @@ type Props = {
   title: string;
 };
 
-const NETS: Net[] = ["INSTAGRAM", "FACEBOOK"];
+const NETS: Net[] = ["INSTAGRAM", "FACEBOOK", "YOUTUBE"];
 
 export function Composer({ action, accounts, initial, returnTo, closeHref, title }: Props) {
   const router = useRouter();
@@ -64,7 +70,10 @@ export function Composer({ action, accounts, initial, returnTo, closeHref, title
   const [kinds, setKinds] = useState<Record<Net, Kind>>({
     INSTAGRAM: initial.kinds.INSTAGRAM ?? "POST",
     FACEBOOK: initial.kinds.FACEBOOK ?? "POST",
+    YOUTUBE: initial.kinds.YOUTUBE ?? "SHORT",
   });
+  const [ytTitle, setYtTitle] = useState(initial.ytTitle);
+  const [ytPrivacy, setYtPrivacy] = useState(initial.ytPrivacy || "public");
   const [previewNet, setPreviewNet] = useState<Net>("INSTAGRAM");
   const [dirty, setDirty] = useState(false);
   const touch = <T,>(fn: (v: T) => void) => (v: T) => {
@@ -104,6 +113,12 @@ export function Composer({ action, accounts, initial, returnTo, closeHref, title
     if (k === "POST" && n === "FACEBOOK" && !t && allMedia.length === 0) issues.push("Facebook Post: escreva um texto ou adicione uma mídia.");
     if (k !== "STORY" && t.length > LIMITS[n].chars) issues.push(`${L}: texto acima de ${LIMITS[n].chars} caracteres.`);
     if (k !== "STORY" && n === "INSTAGRAM" && countHashtags(t) > 30) issues.push("Instagram: no máximo 30 hashtags.");
+    if (n === "YOUTUBE") {
+      if (videoCount !== 1 || imageCount) issues.push("YouTube: adicione exatamente 1 vídeo (sem imagens).");
+      if (!ytTitle.trim()) issues.push("YouTube: escreva o título do vídeo.");
+      if (ytTitle.length > LIMITS.YOUTUBE.title) issues.push(`YouTube: título acima de ${LIMITS.YOUTUBE.title} caracteres.`);
+      if (/[<>]/.test(ytTitle + t)) issues.push("YouTube: não use os caracteres < e > no título nem na descrição.");
+    }
   }
   const pastDate = when && new Date(when).getTime() < Date.now() - 60_000;
   if (pastDate) issues.push("A data escolhida já passou.");
@@ -223,6 +238,45 @@ export function Composer({ action, accounts, initial, returnTo, closeHref, title
             </div>
           )}
 
+          {/* YouTube: título e privacidade */}
+          {nets.includes("YOUTUBE") && (
+            <div className="grid gap-3 rounded-lg border p-3 sm:grid-cols-[1fr_auto]">
+              <label className="block space-y-1">
+                <span className="flex items-center gap-1.5 text-sm font-medium text-slate-900">
+                  <NetTag net="YOUTUBE" /> Título do vídeo
+                </span>
+                <input
+                  name="title_YOUTUBE"
+                  value={ytTitle}
+                  onChange={(e) => touch(setYtTitle)(e.target.value)}
+                  placeholder="Título que aparece no YouTube"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                />
+                <span className={`block text-right text-xs ${ytTitle.length > LIMITS.YOUTUBE.title ? "text-red-600" : "text-slate-500"}`}>
+                  {ytTitle.length}/{LIMITS.YOUTUBE.title}
+                </span>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-sm font-medium text-slate-900">Visibilidade</span>
+                <select
+                  name="privacy_YOUTUBE"
+                  value={ytPrivacy}
+                  onChange={(e) => touch(setYtPrivacy)(e.target.value)}
+                  className="block rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
+                >
+                  {YT_PRIVACY.map((p) => (
+                    <option key={p.value} value={p.value}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="text-xs text-slate-500 sm:col-span-2">
+                O texto do post vira a descrição do vídeo. Enquanto o projeto do Google não for auditado, o YouTube deixa os vídeos enviados como privados.
+              </p>
+            </div>
+          )}
+
           {/* Texto */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
@@ -295,7 +349,7 @@ export function Composer({ action, accounts, initial, returnTo, closeHref, title
               </label>
             </div>
             <p className="text-xs text-slate-500">
-              Até 10 imagens (JPG, PNG, WEBP, 8 MB cada; mais de uma vira carrossel) ou 1 vídeo (MP4/MOV, até 300 MB, vira Reel).
+              Até 10 imagens (JPG, PNG, WEBP, 8 MB cada; mais de uma vira carrossel) ou 1 vídeo (MP4/MOV, até 300 MB).
             </p>
           </div>
 
@@ -308,7 +362,7 @@ export function Composer({ action, accounts, initial, returnTo, closeHref, title
                 value={firstComment}
                 onChange={(e) => touch(setFirstComment)(e.target.value)}
                 rows={3}
-                placeholder="Publicado logo após o post (ex.: hashtags)"
+                placeholder={nets.includes("YOUTUBE") ? "Publicado logo após o post no Instagram e Facebook (não vale para o YouTube)" : "Publicado logo após o post (ex.: hashtags)"}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
               />
             </label>
@@ -359,7 +413,8 @@ export function Composer({ action, accounts, initial, returnTo, closeHref, title
               account={chosen.find((a) => a.network === activePreview)!}
               caption={kinds[activePreview] === "STORY" ? "" : textFor(activePreview)}
               media={allMedia}
-              firstComment={kinds[activePreview] === "STORY" ? "" : firstComment}
+              firstComment={kinds[activePreview] === "STORY" || activePreview === "YOUTUBE" ? "" : firstComment}
+              title={ytTitle}
               postKind={kinds[activePreview]}
             />
           ) : (
@@ -409,12 +464,14 @@ export function Composer({ action, accounts, initial, returnTo, closeHref, title
   );
 }
 
+const TAG: Record<Net, { text: string; cls: string }> = {
+  INSTAGRAM: { text: "IG", cls: "bg-pink-100 text-pink-700" },
+  FACEBOOK: { text: "FB", cls: "bg-blue-100 text-blue-700" },
+  YOUTUBE: { text: "YT", cls: "bg-red-100 text-red-700" },
+};
+
 function NetTag({ net }: { net: Net }) {
-  return (
-    <span className={`rounded px-1 text-[10px] font-bold ${net === "INSTAGRAM" ? "bg-pink-100 text-pink-700" : "bg-blue-100 text-blue-700"}`}>
-      {net === "INSTAGRAM" ? "IG" : "FB"}
-    </span>
-  );
+  return <span className={`rounded px-1 text-[10px] font-bold ${TAG[net].cls}`}>{TAG[net].text}</span>;
 }
 
 function CaptionBox({
@@ -501,8 +558,10 @@ function Preview({
   media,
   firstComment,
   postKind,
+  title,
 }: {
   postKind: Kind;
+  title: string;
   kind: Net;
   account: Account;
   caption: string;
@@ -511,6 +570,27 @@ function Preview({
 }) {
   const ig = kind === "INSTAGRAM";
   const first = media[0];
+  if (kind === "YOUTUBE") {
+    const short = postKind === "SHORT";
+    const cls = `w-full bg-black object-cover ${short ? "mx-auto aspect-[9/16] max-h-[420px]" : "aspect-video"}`;
+    return (
+      <div className="overflow-hidden rounded-xl border bg-white shadow-sm">
+        {first?.kind === "VIDEO" ? (
+          <video src={first.src} muted controls className={cls} />
+        ) : (
+          <div className={`${cls} flex items-center justify-center text-xs text-slate-400`}>adicione 1 vídeo</div>
+        )}
+        <div className="space-y-1 p-3">
+          <p className="font-semibold text-slate-900">{title || <span className="text-slate-400">(sem título)</span>}</p>
+          <p className="flex items-center gap-2 text-xs text-slate-500">
+            {account.name}
+            <span className="rounded bg-slate-100 px-1.5 text-[11px] text-slate-600">{short ? "Short" : "Vídeo"}</span>
+          </p>
+          {caption && <p className="line-clamp-4 whitespace-pre-wrap break-words text-xs text-slate-700">{caption}</p>}
+        </div>
+      </div>
+    );
+  }
   const vertical = postKind !== "POST";
   const mediaEl = first && (
     <div className="relative bg-black">

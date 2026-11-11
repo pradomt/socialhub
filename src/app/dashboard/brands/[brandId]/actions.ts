@@ -14,7 +14,7 @@ import {
   saveUpload,
 } from "@/lib/storage";
 import { zonedToUtc } from "@/lib/time";
-import { LIMITS, countHashtags } from "./limits";
+import { LIMITS, YT_PRIVACY, countHashtags } from "./limits";
 
 export type PostFormState = { error?: string } | undefined;
 
@@ -48,12 +48,17 @@ export async function savePost(
     ? {
         FACEBOOK: String(form.get("caption_FACEBOOK") ?? "").trim(),
         INSTAGRAM: String(form.get("caption_INSTAGRAM") ?? "").trim(),
+        YOUTUBE: String(form.get("caption_YOUTUBE") ?? "").trim(),
       }
     : {};
   const kindOf = (n: Network) => {
     const v = form.get(`kind_${n}`);
+    if (n === "YOUTUBE") return v === "VIDEO" ? "VIDEO" : "SHORT";
     return v === "REEL" || v === "STORY" ? v : "POST";
   };
+  const ytTitle = String(form.get("title_YOUTUBE") ?? "").trim();
+  const ytPrivacyRaw = String(form.get("privacy_YOUTUBE") ?? "");
+  const ytPrivacy = YT_PRIVACY.some((p) => p.value === ytPrivacyRaw) ? ytPrivacyRaw : "public";
   const firstComment = String(form.get("firstComment") ?? "").trim() || null;
   const notes = String(form.get("notes") ?? "").trim() || null;
   const accountIds = form.getAll("accounts").map(String);
@@ -100,6 +105,12 @@ export async function savePost(
         return { error: "Instagram Feed precisa de imagens (vídeo vai como Reel)" };
       }
       if (kind === "POST" && net === "FACEBOOK" && !text && !hasMedia) return { error: "Escreva um texto ou adicione uma mídia" };
+      if (net === "YOUTUBE") {
+        if (videos !== 1 || imageCount) return { error: "YouTube precisa de exatamente 1 vídeo (sem imagens)" };
+        if (!ytTitle) return { error: "Escreva o título do vídeo do YouTube" };
+        if (ytTitle.length > LIMITS.YOUTUBE.title) return { error: `O título do YouTube passa de ${LIMITS.YOUTUBE.title} caracteres` };
+        if (/[<>]/.test(ytTitle + text)) return { error: "O YouTube não aceita os caracteres < e > no título nem na descrição" };
+      }
       if (kind !== "STORY") {
         if (text.length > LIMITS[net].chars) return { error: `O texto passa do limite de ${LIMITS[net].chars} caracteres do ${L}` };
         if (net === "INSTAGRAM" && countHashtags(text) > LIMITS.INSTAGRAM.hashtags) return { error: "O Instagram aceita no máximo 30 hashtags" };
@@ -130,6 +141,8 @@ export async function savePost(
         error: null,
         caption: netCaption[a.network] || null,
         kind: kindOf(a.network),
+        title: a.network === "YOUTUBE" ? ytTitle || null : null,
+        privacy: a.network === "YOUTUBE" ? ytPrivacy : null,
       } as const;
       await tx.postTarget.upsert({
         where: { postId_accountId: { postId: post.id, accountId: a.id } },

@@ -8,6 +8,9 @@ const MESSAGES: Record<string, { text: string; ok: boolean }> = {
   cancelado: { text: "Conexão cancelada.", ok: false },
   "sem-paginas": { text: "Nenhuma Página do Facebook foi encontrada nessa conta.", ok: false },
   erro: { text: "Não foi possível conectar. Tente de novo.", ok: false },
+  "yt-ok": { text: "Canal do YouTube conectado.", ok: true },
+  "yt-sem-canal": { text: "Essa conta Google não tem canal do YouTube. Crie o canal no YouTube e tente de novo.", ok: false },
+  "yt-config": { text: "Faltam GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET no arquivo .env.", ok: false },
 };
 
 export default async function AccountsPage({
@@ -36,7 +39,7 @@ export default async function AccountsPage({
       <section className="rounded-xl border bg-white p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-medium text-slate-900">Contas desta marca</h2>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {accounts.length > 0 && (
               <Link
                 href={`/dashboard/brands/${brand.id}/accounts/select`}
@@ -46,10 +49,16 @@ export default async function AccountsPage({
               </Link>
             )}
             <a
+              href={`/api/youtube/connect?brandId=${brand.id}`}
+              className="rounded-lg border px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {accounts.some((a) => a.network === "YOUTUBE") ? "Reconectar YouTube" : "Conectar YouTube"}
+            </a>
+            <a
               href={`/api/meta/connect?brandId=${brand.id}`}
               className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
             >
-              {accounts.length ? "Atualizar conexão" : "Conectar Instagram e Facebook"}
+              {accounts.some((a) => a.network !== "YOUTUBE") ? "Atualizar Instagram e Facebook" : "Conectar Instagram e Facebook"}
             </a>
           </div>
         </div>

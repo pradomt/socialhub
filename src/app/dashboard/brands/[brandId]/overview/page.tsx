@@ -15,6 +15,7 @@ const TYPE_LABEL: Record<string, string> = {
   IMAGE: "Foto",
   CAROUSEL: "Carrossel",
   VIDEO: "Vídeo",
+  SHORT: "Short",
   REEL: "Reel",
   STORY: "Story",
 };
@@ -68,7 +69,7 @@ export default async function OverviewPage({
   const sp = await searchParams;
   const { brand } = await requireBrand(brandId);
   const days = PERIODS.includes(Number(sp.days) as 7) ? Number(sp.days) : 30;
-  const net = sp.net === "FACEBOOK" || sp.net === "INSTAGRAM" ? (sp.net as Network) : null;
+  const net = sp.net === "FACEBOOK" || sp.net === "INSTAGRAM" || sp.net === "YOUTUBE" ? (sp.net as Network) : null;
   const sort: SortKey = sp.sort === "views" || sp.sort === "reach" ? sp.sort : "interactions";
   const base = `/dashboard/brands/${brandId}/overview`;
   const href = (p: Partial<SP>) => {
@@ -139,8 +140,11 @@ export default async function OverviewPage({
         </div>
         <div className="flex rounded-lg bg-slate-100 p-1">
           <Link href={href({ net: "" })} className={pill(!net)}>Todas</Link>
-          <Link href={href({ net: "FACEBOOK" })} className={pill(net === "FACEBOOK")}>Facebook</Link>
-          <Link href={href({ net: "INSTAGRAM" })} className={pill(net === "INSTAGRAM")}>Instagram</Link>
+          {data.allNetworks.map((n) => (
+            <Link key={n} href={href({ net: n })} className={pill(net === n)}>
+              {networkLabel(n)}
+            </Link>
+          ))}
         </div>
         <div className="ml-auto flex items-center gap-3">
           <span className="text-xs text-slate-500">

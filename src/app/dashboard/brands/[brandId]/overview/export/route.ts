@@ -9,7 +9,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ bran
   const { brand } = await requireBrand(brandId);
   const days = Math.min(365, Math.max(1, Number(req.nextUrl.searchParams.get("days")) || 30));
   const netParam = req.nextUrl.searchParams.get("net");
-  const net = netParam === "FACEBOOK" || netParam === "INSTAGRAM" ? (netParam as Network) : undefined;
+  const net = netParam === "FACEBOOK" || netParam === "INSTAGRAM" || netParam === "YOUTUBE" ? (netParam as Network) : undefined;
   const items = await db.contentItem.findMany({
     where: {
       account: { brandId, ...(net ? { network: net } : {}) },
@@ -26,7 +26,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ bran
   const header = ["Data", "Rede", "Conta", "Tipo", "Texto", "Visualizações", "Alcance", "Curtidas", "Comentários", "Compartilhamentos", "Salvos", "Interações", "Link"];
   const rows = items.map((c) => [
     date.format(c.publishedAt),
-    c.account.network === "INSTAGRAM" ? "Instagram" : "Facebook",
+    { INSTAGRAM: "Instagram", FACEBOOK: "Facebook", YOUTUBE: "YouTube" }[c.account.network],
     c.account.name,
     c.type,
     c.caption?.replace(/\s+/g, " "),

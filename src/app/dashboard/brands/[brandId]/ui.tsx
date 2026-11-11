@@ -1,11 +1,13 @@
-import type { Network, PostStatus } from "@prisma/client";
+import type { Network, PostStatus, TargetKind } from "@prisma/client";
 
 export function networkLabel(n: Network) {
-  return n === "INSTAGRAM" ? "Instagram" : "Facebook";
+  return n === "INSTAGRAM" ? "Instagram" : n === "YOUTUBE" ? "YouTube" : "Facebook";
 }
 
+export const KIND_LABEL: Record<TargetKind, string> = { POST: "Post", REEL: "Reel", STORY: "Story", SHORT: "Short", VIDEO: "Vídeo" };
+
 // Cores fixas por rede nos gráficos (sempre a mesma cor para a mesma rede).
-export const NET_COLOR: Record<Network, string> = { FACEBOOK: "#2a78d6", INSTAGRAM: "#eb6834" };
+export const NET_COLOR: Record<Network, string> = { FACEBOOK: "#2a78d6", INSTAGRAM: "#eb6834", YOUTUBE: "#1baf7a" };
 
 export function AccountAvatar({ account, size = 8 }: { account: { avatarUrl: string | null; name: string }; size?: 6 | 8 }) {
   const cls = size === 6 ? "h-6 w-6" : "h-8 w-8";

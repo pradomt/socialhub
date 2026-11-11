@@ -76,7 +76,7 @@ export default async function CalendarPage({
 
   // Filtros
   const where: Prisma.PostWhereInput = { brandId, scheduledAt: { gte: start, lt: end } };
-  if (sp.net === "INSTAGRAM" || sp.net === "FACEBOOK") where.targets = { some: { account: { network: sp.net } } };
+  if (sp.net === "INSTAGRAM" || sp.net === "FACEBOOK" || sp.net === "YOUTUBE") where.targets = { some: { account: { network: sp.net } } };
   if (sp.status && sp.status in STATUS) where.status = sp.status as PostStatus;
   if (sp.q) where.caption = { contains: sp.q, mode: "insensitive" };
 
@@ -114,7 +114,7 @@ export default async function CalendarPage({
     const nets = new Set(p.targets.map((t) => t.account.network));
     const kindOf = (n: string) => {
       const k = p.targets.find((t) => t.account.network === n)?.kind;
-      return k === "REEL" ? " Reel" : k === "STORY" ? " Story" : "";
+      return k === "REEL" ? " Reel" : k === "STORY" ? " Story" : k === "SHORT" ? " Short" : k === "VIDEO" ? " Vídeo" : "";
     };
     const editable = p.status === "DRAFT" || p.status === "SCHEDULED" || p.status === "FAILED";
     const local = utcToZonedInput(p.scheduledAt!, tz);
@@ -137,6 +137,7 @@ export default async function CalendarPage({
             <b className="text-slate-900">{formatTime(p.scheduledAt!, tz)}</b>
             {nets.has("INSTAGRAM") && <span className="rounded bg-pink-100 px-0.5 text-[9px] font-bold text-pink-700">IG{kindOf("INSTAGRAM")}</span>}
             {nets.has("FACEBOOK") && <span className="rounded bg-blue-100 px-0.5 text-[9px] font-bold text-blue-700">FB{kindOf("FACEBOOK")}</span>}
+            {nets.has("YOUTUBE") && <span className="rounded bg-red-100 px-0.5 text-[9px] font-bold text-red-700">YT{kindOf("YOUTUBE")}</span>}
             {p.notes && <span title="Tem notas">📝</span>}
           </span>
           <span className="block truncate text-slate-600">{p.caption || "(sem texto)"}</span>
@@ -189,6 +190,7 @@ export default async function CalendarPage({
           <option value="">Todas as redes</option>
           <option value="INSTAGRAM">Instagram</option>
           <option value="FACEBOOK">Facebook</option>
+          <option value="YOUTUBE">YouTube</option>
         </select>
         <select name="status" defaultValue={sp.status ?? ""} className="rounded-lg border border-slate-300 bg-white px-2 py-1.5">
           <option value="">Todos os status</option>

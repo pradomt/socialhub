@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { formatDateTime, utcToZonedInput } from "@/lib/time";
 import { deletePost, retryPost, savePost } from "./actions";
 import { Composer, type ComposerInitial } from "./composer";
-import { AccountAvatar, StatusBadge, networkLabel } from "./ui";
+import { AccountAvatar, KIND_LABEL, StatusBadge, networkLabel } from "./ui";
 
 // Editor (novo ou existente) ou, se já publicado, os detalhes do post.
 // Usado tanto na página do post quanto na janela sobre o calendário.
@@ -37,6 +37,8 @@ export async function PostEditor({
       firstComment: "",
       notes: "",
       kinds: {},
+      ytTitle: "",
+      ytPrivacy: "public",
     };
     return (
       <Composer
@@ -65,7 +67,7 @@ export async function PostEditor({
           <span className="text-sm text-slate-900">{t.account.name}</span>
           <span className="text-xs text-slate-500">
             {networkLabel(t.account.network)}
-            {t.kind === "REEL" ? " · Reel" : t.kind === "STORY" ? " · Story" : ""}
+            {t.kind === "POST" ? "" : ` · ${KIND_LABEL[t.kind]}`}
           </span>
           <span className="ml-auto">
             <StatusBadge status={t.status} />
@@ -133,6 +135,7 @@ export async function PostEditor({
   for (const t of post.targets) if (t.caption) captions[t.account.network] = t.caption;
   const kinds: ComposerInitial["kinds"] = {};
   for (const t of post.targets) kinds[t.account.network] = t.kind;
+  const yt = post.targets.find((t) => t.account.network === "YOUTUBE");
   return (
     <div className="flex max-h-[90vh] flex-col">
       {post.status !== "DRAFT" && (
@@ -158,6 +161,8 @@ export async function PostEditor({
             firstComment: post.firstComment ?? "",
             notes: post.notes ?? "",
             kinds,
+            ytTitle: yt?.title ?? "",
+            ytPrivacy: yt?.privacy ?? "public",
           }}
         />
       </div>

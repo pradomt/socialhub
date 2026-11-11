@@ -19,6 +19,9 @@ export async function loadOverview(brandId: string, days: number, net: Network |
     orderBy: [{ network: "asc" }, { name: "asc" }],
   });
   const ids = accounts.map((a) => a.id);
+  const allNetworks = (
+    await db.socialAccount.findMany({ where: { brandId }, distinct: ["network"], select: { network: true }, orderBy: { network: "asc" } })
+  ).map((a) => a.network);
   const todayKey = iso(new Date());
   const keys = periodDays(todayKey, days);
   const prevKeys = periodDays(iso(new Date(new Date(`${keys[0]}T00:00:00Z`).getTime() - DAY)), days);
@@ -112,6 +115,7 @@ export async function loadOverview(brandId: string, days: number, net: Network |
   return {
     accounts,
     networks,
+    allNetworks,
     keys,
     hasData: metrics.length > 0 || contents.length > 0,
     lastSync: accounts.reduce<Date | null>((a, x) => (x.metricsSyncedAt && (!a || x.metricsSyncedAt > a) ? x.metricsSyncedAt : a), null),

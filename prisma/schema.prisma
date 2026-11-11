@@ -47,6 +47,7 @@ model Membership {
 enum Network {
   INSTAGRAM
   FACEBOOK
+  YOUTUBE
 }
 
 // Conta conectada via OAuth (Página do Facebook ou conta profissional do Instagram).
@@ -55,7 +56,8 @@ model SocialAccount {
   brandId        String
   network        Network
   externalId     String
-  // Para contas do Instagram: id da Página do Facebook vinculada (usada para subir mídia).
+  // Instagram: id da Página do Facebook vinculada (usada para subir mídia).
+  // YouTube: id da playlist de envios do canal.
   parentExternalId String?
   name           String
   avatarUrl      String?
@@ -119,6 +121,9 @@ enum TargetKind {
   POST
   REEL
   STORY
+  // YouTube
+  SHORT
+  VIDEO
 }
 
 // Um post pode ir para várias contas; cada destino tem seu próprio resultado.
@@ -129,6 +134,9 @@ model PostTarget {
   // Legenda personalizada para esta rede (vazio = usa a legenda do post).
   caption     String?
   kind        TargetKind    @default(POST)
+  // YouTube: título do vídeo e privacidade (private, unlisted, public).
+  title       String?
+  privacy     String?
   status      PostStatus    @default(SCHEDULED)
   externalId  String?
   error       String?

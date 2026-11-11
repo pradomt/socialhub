@@ -11,6 +11,7 @@ export default async function SelectAccountsPage({ params }: { params: Promise<{
   const accounts = await db.socialAccount.findMany({ where: { brandId }, orderBy: { name: "asc" } });
   const pages = accounts.filter((a) => a.network === "FACEBOOK");
   const igByPage = new Map(accounts.filter((a) => a.network === "INSTAGRAM").map((a) => [a.parentExternalId, a]));
+  const channels = accounts.filter((a) => a.network === "YOUTUBE");
   const save = saveAccountSelection.bind(null, brand.id);
 
   return (
@@ -29,6 +30,11 @@ export default async function SelectAccountsPage({ params }: { params: Promise<{
             </li>
           );
         })}
+        {channels.map((c) => (
+          <li key={c.id} className="py-3">
+            <Option id={c.id} label={c.name} sub="Canal do YouTube" account={c} />
+          </li>
+        ))}
       </ul>
       <button className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700">
         Salvar
