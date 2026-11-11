@@ -22,6 +22,11 @@ export async function signup(_: FormState, form: FormData): Promise<FormState> {
   if (!parsed.success) return { error: parsed.error.issues[0].message };
   const { name, email, password } = parsed.data;
 
+  // Uso próprio: depois da primeira conta, novos cadastros só com ALLOW_SIGNUP=1.
+  if (process.env.ALLOW_SIGNUP !== "1" && (await db.user.count()) > 0) {
+    return { error: "Os cadastros estão fechados neste SocialHub" };
+  }
+
   if (await db.user.findUnique({ where: { email } })) {
     return { error: "Já existe uma conta com esse e-mail" };
   }
