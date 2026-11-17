@@ -8,9 +8,11 @@ const API = process.env.YOUTUBE_API_URL || "https://www.googleapis.com/youtube/v
 const UPLOAD = process.env.YOUTUBE_UPLOAD_URL || "https://www.googleapis.com/upload/youtube/v3";
 const ANALYTICS = process.env.YOUTUBE_ANALYTICS_URL || "https://youtubeanalytics.googleapis.com/v2";
 
-// upload: enviar vídeos. readonly: ler canal e vídeos. analytics: números por dia.
+// upload: enviar vídeos e capas. readonly: ler canal e vídeos. analytics: números por dia.
+// force-ssl: publicar o primeiro comentário no vídeo.
 export const YOUTUBE_SCOPES = [
   "https://www.googleapis.com/auth/youtube.upload",
+  "https://www.googleapis.com/auth/youtube.force-ssl",
   "https://www.googleapis.com/auth/youtube.readonly",
   "https://www.googleapis.com/auth/yt-analytics.readonly",
 ];
@@ -151,6 +153,40 @@ export async function uploadVideo(
   const json = await put.json().catch(() => ({}));
   if (!put.ok || !json.id) throw new Error(`YouTube: ${json.error?.message ?? put.statusText}`);
   return { id: json.id as string, privacy: (json.status?.privacyStatus as string | undefined) ?? meta.privacy };
+}
+
+// Capa personalizada (o canal precisa estar verificado no YouTube para aceitar).
+export async function setThumbnail(refreshToken: string, videoId: string, img: { data: Buffer; type: string }) {
+  const token = await accessToken(refreshToken);
+  const res = await fetch(`${UPLOAD}/thumbnails/set?videoId=${encodeURIComponent(videoId)}&uploadType=media`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": img.type, "Content-Length": String(img.data.length) },
+    body: new Uint8Array(img.data),
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const j = await res.json().catch(() => ({}));
+    throw new Error(j.error?.message ?? res.statusText);
+  }
+}
+
+// Comentário do próprio canal no vídeo (precisa da permissão force-ssl).
+export async function postVideoComment(refreshToken: string, channelId: string, videoId: string, text: string) {
+  const token = await accessToken(refreshToken);
+  const res = await fetch(`${API}/commentThreads?part=snippet`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8" },
+    body: JSON.stringify({ snippet: { channelId, videoId, topLevelComment: { snippet: { textOriginal: text } } } }),
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const j = await res.json().catch(() => ({}));
+    const reason = j.error?.errors?.[0]?.reason ?? "";
+    if (res.status === 403 && /insufficient|scope/i.test(`${reason} ${j.error?.message ?? ""}`)) {
+      throw new Error("conecte o YouTube de novo na aba Contas para liberar comentários");
+    }
+    throw new Error(j.error?.message ?? res.statusText);
+  }
 }
 
 export type DailyRow = { day: string; views: number; likes: number; comments: number; shares: number; gained: number; lost: number };

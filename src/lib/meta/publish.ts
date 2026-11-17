@@ -33,7 +33,7 @@ export async function publishToFacebook(pageId: string, token: string, caption: 
 // O Instagram precisa baixar a imagem de uma URL pública. Como o site pode estar
 // rodando no computador (localhost), subimos a imagem na Página vinculada sem
 // publicar e usamos o endereço que o próprio Facebook gera.
-async function publicImageUrl(pageId: string, token: string, img: PublishImage) {
+export async function publicImageUrl(pageId: string, token: string, img: PublishImage) {
   const { id } = await uploadPagePhoto(pageId, token, img, { published: "false", temporary: "true" });
   const photo = await graphGet<{ images: { source: string; width: number }[] }>(`/${id}`, {
     access_token: token,
@@ -150,16 +150,27 @@ export async function publishFacebookVideo(
 }
 
 // Reel no Instagram, com upload direto (não precisa de URL pública).
-export async function publishInstagramReel(igId: string, token: string, caption: string, video: PublishVideo) {
+// coverUrl: endereço público da imagem de capa (opcional).
+export async function publishInstagramReel(igId: string, token: string, caption: string, video: PublishVideo, coverUrl?: string) {
   const container = await graphPost<{ id: string; uri: string }>(`/${igId}/media`, {
     access_token: token,
     media_type: "REELS",
     upload_type: "resumable",
     caption,
+    ...(coverUrl ? { cover_url: coverUrl } : {}),
   });
   await uploadBinary(container.uri, token, video);
   await waitContainer(container.id, token, 60); // vídeos podem levar alguns minutos
   return (await graphPost<{ id: string }>(`/${igId}/media_publish`, { access_token: token, creation_id: container.id })).id;
+}
+
+// Capa personalizada de um vídeo ou Reel da Página do Facebook.
+export async function setFacebookVideoThumbnail(videoId: string, token: string, img: PublishImage) {
+  const form = new FormData();
+  form.set("access_token", token);
+  form.set("is_preferred", "true");
+  form.set("source", new Blob([new Uint8Array(img.data)], { type: img.type }), "cover");
+  await graphPost(`/${videoId}/thumbnails`, form);
 }
 
 // Primeiro comentário (funciona para posts do Facebook e mídias do Instagram).

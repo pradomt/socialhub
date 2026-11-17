@@ -35,6 +35,8 @@ export async function PostEditor({
       scheduledAt: at && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(at) ? at : "",
       media: [],
       firstComment: "",
+      comments: {},
+      covers: {},
       notes: "",
       kinds: {},
       ytTitle: "",
@@ -72,6 +74,7 @@ export async function PostEditor({
           <span className="ml-auto">
             <StatusBadge status={t.status} />
           </span>
+          {t.firstComment && <p className="w-full text-xs text-slate-500">Comentário: {t.firstComment}</p>}
           {t.error && <p className="w-full text-xs text-red-700">{t.error}</p>}
         </li>
       ))}
@@ -133,6 +136,10 @@ export async function PostEditor({
 
   const captions: ComposerInitial["captions"] = {};
   for (const t of post.targets) if (t.caption) captions[t.account.network] = t.caption;
+  const comments: ComposerInitial["comments"] = {};
+  for (const t of post.targets) if (t.firstComment) comments[t.account.network] = t.firstComment;
+  const covers: ComposerInitial["covers"] = {};
+  for (const t of post.targets) if (t.coverUrl) covers[t.account.network] = `/media/${t.coverUrl}`;
   const kinds: ComposerInitial["kinds"] = {};
   for (const t of post.targets) kinds[t.account.network] = t.kind;
   const yt = post.targets.find((t) => t.account.network === "YOUTUBE");
@@ -159,6 +166,8 @@ export async function PostEditor({
             scheduledAt: post.scheduledAt ? utcToZonedInput(post.scheduledAt, brand.timezone) : "",
             media: post.media.map((m) => ({ id: m.id, src: `/media/${m.url}`, kind: m.type })),
             firstComment: post.firstComment ?? "",
+            comments,
+            covers,
             notes: post.notes ?? "",
             kinds,
             ytTitle: yt?.title ?? "",

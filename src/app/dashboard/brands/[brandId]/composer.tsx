@@ -17,6 +17,8 @@ export type ComposerInitial = {
   scheduledAt: string;
   media: ExistingMedia[];
   firstComment: string;
+  comments: Partial<Record<Net, string>>;
+  covers: Partial<Record<Net, string>>; // endereço da capa já salva
   notes: string;
   kinds: Partial<Record<Net, Kind>>;
   ytTitle: string;
@@ -54,14 +56,22 @@ type Props = {
 
 const NETS: Net[] = ["INSTAGRAM", "FACEBOOK", "YOUTUBE"];
 
+type Cover = { file?: File; src?: string };
+
+// Onde dá para escolher a capa do vídeo.
+const coverAllowed = (n: Net, k: Kind) => k !== "STORY" && (n !== "INSTAGRAM" || k === "REEL");
+
 export function Composer({ action, accounts, initial, returnTo, closeHref, title }: Props) {
   const router = useRouter();
   const [state, formAction, pending] = useActionState(action, undefined);
   const [selected, setSelected] = useState<string[]>(initial.accountIds);
   const [caption, setCaption] = useState(initial.caption);
-  const [customize, setCustomize] = useState(Object.values(initial.captions).some(Boolean));
   const [captions, setCaptions] = useState<Partial<Record<Net, string>>>(initial.captions);
-  const [captionTab, setCaptionTab] = useState<Net>("INSTAGRAM");
+  const [comments, setComments] = useState<Partial<Record<Net, string>>>(initial.comments);
+  const [covers, setCovers] = useState<Partial<Record<Net, Cover>>>(
+    Object.fromEntries(Object.entries(initial.covers).map(([n, src]) => [n, { src }])),
+  );
+  const [netTab, setNetTab] = useState<Net>("INSTAGRAM");
   const [kept, setKept] = useState<ExistingMedia[]>(initial.media);
   const [files, setFiles] = useState<File[]>([]);
   const [when, setWhen] = useState(initial.scheduledAt);
@@ -92,7 +102,20 @@ export function Composer({ action, accounts, initial, returnTo, closeHref, title
 
   const chosen = accounts.filter((a) => selected.includes(a.id));
   const nets = NETS.filter((n) => chosen.some((a) => a.network === n));
-  const textFor = (n: Net) => (customize && captions[n]) || caption;
+  const textFor = (n: Net) => captions[n] || caption;
+  const commentFor = (n: Net) => comments[n] || firstComment;
+  // Endereço para mostrar a capa (arquivo novo vira um endereço temporário do navegador).
+  const coverSrc = useMemo(() => {
+    const out: Partial<Record<Net, string>> = {};
+    for (const n of NETS) {
+      const c = covers[n];
+      if (c?.file) out[n] = URL.createObjectURL(c.file);
+      else if (c?.src) out[n] = c.src;
+    }
+    return out;
+  }, [covers]);
+  useEffect(() => () => Object.values(coverSrc).forEach((s) => s?.startsWith("blob:") && URL.revokeObjectURL(s)), [coverSrc]);
+  const activeTab = nets.includes(netTab) ? netTab : nets[0];
 
   // Validação ao vivo: erros bloqueiam agendar/publicar; rascunho sempre pode.
   const issues: string[] = [];
@@ -159,13 +182,19 @@ export function Composer({ action, accounts, initial, returnTo, closeHref, title
         const data = new FormData(e.currentTarget, submitter);
         data.delete("mediaPicker");
         files.forEach((f) => data.append("media", f));
+        for (const n of NETS) {
+          data.delete(`coverPicker_${n}`);
+          const c = covers[n];
+          if (c?.file) data.append(`cover_${n}`, c.file);
+          else if (c?.src) data.append(`keepCover_${n}`, "1");
+        }
         setDirty(false);
         startTransition(() => formAction(data));
       }}
       className="flex max-h-[90vh] flex-col"
     >
       <input type="hidden" name="returnTo" value={returnTo} />
-      <input type="hidden" name="customize" value={customize ? "1" : "0"} />
+      <input type="hidden" name="customize" value="1" />
 
       <header className="flex items-center gap-3 border-b px-5 py-3">
         <h2 className="text-lg font-semibold text-slate-900">{title}</h2>
@@ -279,44 +308,8 @@ export function Composer({ action, accounts, initial, returnTo, closeHref, title
 
           {/* Texto */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-medium text-slate-900">Texto</span>
-              {nets.length > 1 && (
-                <label className="flex items-center gap-2 text-sm text-slate-600">
-                  <input type="checkbox" checked={customize} onChange={(e) => touch(setCustomize)(e.target.checked)} className="accent-indigo-600" />
-                  Personalizar por rede
-                </label>
-              )}
-            </div>
-            <CaptionBox name="caption" value={caption} onChange={touch(setCaption)} nets={customize ? [] : nets} placeholder="Escreva o texto do post..." />
-            {customize && nets.length > 1 && (
-              <div className="space-y-2 rounded-lg border p-3">
-                <div className="flex gap-1">
-                  {nets.map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      onClick={() => setCaptionTab(n)}
-                      className={`rounded-md px-3 py-1 text-sm ${captionTab === n ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}
-                    >
-                      {LIMITS[n].label}
-                    </button>
-                  ))}
-                </div>
-                {nets.map((n) => (
-                  <div key={n} className={captionTab === n ? "" : "hidden"}>
-                    <CaptionBox
-                      name={`caption_${n}`}
-                      value={captions[n] ?? ""}
-                      onChange={(v) => touch(setCaptions)({ ...captions, [n]: v })}
-                      nets={[n]}
-                      placeholder={`Texto só para o ${LIMITS[n].label} (vazio = usa o texto principal)`}
-                      fallbackLength={caption.length}
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
+            <span className="text-sm font-medium text-slate-900">Texto principal</span>
+            <CaptionBox name="caption" value={caption} onChange={touch(setCaption)} nets={nets.filter((n) => !captions[n])} placeholder="Escreva o texto do post..." />
           </div>
 
           {/* Mídia */}
@@ -356,7 +349,7 @@ export function Composer({ action, accounts, initial, returnTo, closeHref, title
           {/* Primeiro comentário e notas */}
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block space-y-1">
-              <span className="text-sm font-medium text-slate-900">Primeiro comentário</span>
+              <span className="text-sm font-medium text-slate-900">Primeiro comentário principal</span>
               <textarea
                 name="firstComment"
                 value={firstComment}
@@ -378,6 +371,121 @@ export function Composer({ action, accounts, initial, returnTo, closeHref, title
               />
             </label>
           </div>
+
+          {/* Personalização por rede: texto, capa e comentário (como no Metricool) */}
+          {nets.length > 0 && activeTab && (
+            <div className="space-y-3 rounded-lg border p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-medium text-slate-900">Personalizar por rede</span>
+                <div className="flex gap-1">
+                  {nets.map((n) => {
+                    const custom = !!(captions[n] || comments[n] || covers[n]);
+                    return (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setNetTab(n)}
+                        className={`flex items-center gap-1 rounded-md px-3 py-1 text-sm ${activeTab === n ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}
+                      >
+                        {LIMITS[n].label}
+                        {custom && <span className={`h-1.5 w-1.5 rounded-full ${activeTab === n ? "bg-white" : "bg-indigo-500"}`} title="Personalizado" />}
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className="text-xs text-slate-500">Campos vazios usam o texto e o comentário principais.</span>
+              </div>
+              {nets.map((n) => {
+                const story = kinds[n] === "STORY";
+                const canCover = videoCount === 1 && coverAllowed(n, kinds[n]);
+                return (
+                  <div key={n} className={activeTab === n ? "space-y-3" : "hidden"}>
+                    <div className="space-y-1">
+                      <span className="text-xs font-medium text-slate-700">{n === "YOUTUBE" ? "Descrição" : "Legenda"} no {LIMITS[n].label}</span>
+                      {story ? (
+                        <p className="text-xs text-slate-500">Story não tem legenda.</p>
+                      ) : (
+                        <CaptionBox
+                          name={`caption_${n}`}
+                          value={captions[n] ?? ""}
+                          onChange={(v) => touch(setCaptions)({ ...captions, [n]: v })}
+                          nets={[n]}
+                          placeholder={`Texto só para o ${LIMITS[n].label} (vazio = usa o texto principal)`}
+                          fallbackLength={caption.length}
+                        />
+                      )}
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+                      <label className="block space-y-1">
+                        <span className="text-xs font-medium text-slate-700">Primeiro comentário no {LIMITS[n].label}</span>
+                        {story ? (
+                          <p className="text-xs text-slate-500">Story não aceita comentários.</p>
+                        ) : (
+                          <textarea
+                            name={`comment_${n}`}
+                            value={comments[n] ?? ""}
+                            onChange={(e) => touch(setComments)({ ...comments, [n]: e.target.value })}
+                            rows={3}
+                            placeholder={firstComment ? `Vazio = usa o principal: "${firstComment.slice(0, 40)}${firstComment.length > 40 ? "…" : ""}"` : "Comentário publicado logo depois do post"}
+                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                          />
+                        )}
+                      </label>
+
+                      <div className="space-y-1">
+                        <span className="text-xs font-medium text-slate-700">Capa no {LIMITS[n].label}</span>
+                        {canCover ? (
+                          <div className="flex items-start gap-2">
+                            {coverSrc[n] ? (
+                              <Thumb src={coverSrc[n]!} kind="IMAGE" isNew={!!covers[n]?.file} onRemove={() => touch(setCovers)({ ...covers, [n]: undefined })} />
+                            ) : (
+                              <div className="flex h-20 w-20 items-center justify-center rounded-lg bg-slate-100 text-center text-[11px] text-slate-500">quadro do vídeo</div>
+                            )}
+                            <div className="flex flex-col gap-1">
+                              <label className="cursor-pointer rounded-md border px-2 py-1 text-xs text-slate-700 hover:bg-slate-50">
+                                {coverSrc[n] ? "Trocar capa" : "Enviar capa"}
+                                <input
+                                  type="file"
+                                  name={`coverPicker_${n}`}
+                                  accept="image/jpeg,image/png,image/webp"
+                                  className="sr-only"
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    if (f) touch(setCovers)({ ...covers, [n]: { file: f } });
+                                    e.target.value = "";
+                                  }}
+                                />
+                              </label>
+                              {covers[n] && nets.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => touch(setCovers)(Object.fromEntries(nets.map((x) => [x, covers[n]])))}
+                                  className="rounded-md px-2 py-1 text-left text-xs text-indigo-700 hover:bg-indigo-50"
+                                >
+                                  Usar nas outras redes
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="w-48 text-xs text-slate-500">
+                            {videoCount !== 1 ? "Disponível quando o post tem 1 vídeo." : story ? "Story não tem capa." : "No Instagram, a capa vale para Reels."}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    {n === "YOUTUBE" && canCover && (
+                      <p className="text-xs text-slate-500">No YouTube, a capa só é aceita em canais verificados, e nos Shorts o YouTube pode ignorá-la.</p>
+                    )}
+                  </div>
+                );
+              })}
+              <p className="text-xs text-slate-500">
+                As redes não permitem fixar comentários por integração. O comentário é publicado logo após o post, e você fixa pelo app se quiser.
+              </p>
+            </div>
+          )}
 
           {/* Validação */}
           {(issues.length > 0 || state?.error) && (
@@ -413,7 +521,8 @@ export function Composer({ action, accounts, initial, returnTo, closeHref, title
               account={chosen.find((a) => a.network === activePreview)!}
               caption={kinds[activePreview] === "STORY" ? "" : textFor(activePreview)}
               media={allMedia}
-              firstComment={kinds[activePreview] === "STORY" || activePreview === "YOUTUBE" ? "" : firstComment}
+              firstComment={kinds[activePreview] === "STORY" ? "" : commentFor(activePreview)}
+              cover={coverAllowed(activePreview, kinds[activePreview]) ? coverSrc[activePreview] : undefined}
               title={ytTitle}
               postKind={kinds[activePreview]}
             />
@@ -559,7 +668,9 @@ function Preview({
   firstComment,
   postKind,
   title,
+  cover,
 }: {
+  cover?: string;
   postKind: Kind;
   title: string;
   kind: Net;
@@ -576,7 +687,7 @@ function Preview({
     return (
       <div className="overflow-hidden rounded-xl border bg-white shadow-sm">
         {first?.kind === "VIDEO" ? (
-          <video src={first.src} muted controls className={cls} />
+          <video src={first.src} poster={cover} muted controls className={cls} />
         ) : (
           <div className={`${cls} flex items-center justify-center text-xs text-slate-400`}>adicione 1 vídeo</div>
         )}
@@ -588,6 +699,11 @@ function Preview({
           </p>
           {caption && <p className="line-clamp-4 whitespace-pre-wrap break-words text-xs text-slate-700">{caption}</p>}
         </div>
+        {firstComment && (
+          <p className="border-t px-3 py-2 text-xs text-slate-600">
+            <b>{account.name}</b> {firstComment}
+          </p>
+        )}
       </div>
     );
   }
@@ -595,7 +711,7 @@ function Preview({
   const mediaEl = first && (
     <div className="relative bg-black">
       {first.kind === "VIDEO" ? (
-        <video src={first.src} muted controls className={`w-full object-cover ${vertical ? "mx-auto aspect-[9/16] max-h-[420px]" : ig ? "aspect-square" : "max-h-80"}`} />
+        <video src={first.src} poster={cover} muted controls className={`w-full object-cover ${vertical ? "mx-auto aspect-[9/16] max-h-[420px]" : ig ? "aspect-square" : "max-h-80"}`} />
       ) : (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={first.src} alt="" className={`w-full object-cover ${vertical ? "mx-auto aspect-[9/16] max-h-[420px]" : ig ? "aspect-square" : "max-h-80"}`} />

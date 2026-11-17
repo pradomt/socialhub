@@ -60,6 +60,14 @@ export async function savePost(
   const ytPrivacyRaw = String(form.get("privacy_YOUTUBE") ?? "");
   const ytPrivacy = YT_PRIVACY.some((p) => p.value === ytPrivacyRaw) ? ytPrivacyRaw : "public";
   const firstComment = String(form.get("firstComment") ?? "").trim() || null;
+  // Comentário próprio de cada rede (vazio = usa o comentário principal).
+  const netComment = (n: Network) => (customize ? String(form.get(`comment_${n}`) ?? "").trim() : "") || null;
+  // Capa por rede: arquivo novo, manter a atual ou nenhuma.
+  const coverFile = (n: Network) => {
+    const f = form.get(`cover_${n}`);
+    return f instanceof File && f.size > 0 ? f : null;
+  };
+  const keepCover = (n: Network) => form.get(`keepCover_${n}`) === "1";
   const notes = String(form.get("notes") ?? "").trim() || null;
   const accountIds = form.getAll("accounts").map(String);
   const when = String(form.get("scheduledAt") ?? "");
@@ -68,7 +76,7 @@ export async function savePost(
   const back = safeReturn(brandId, form.get("returnTo"), `/dashboard/brands/${brandId}/calendar`);
 
   const existing = postId
-    ? await db.post.findFirst({ where: { id: postId, brandId }, include: { media: true } })
+    ? await db.post.findFirst({ where: { id: postId, brandId }, include: { media: true, targets: { include: { account: true } } } })
     : null;
   if (postId && !existing) return { error: "Post não encontrado" };
   if (existing && (existing.status === "PUBLISHED" || existing.status === "PUBLISHING")) {
@@ -84,6 +92,12 @@ export async function savePost(
     if (!isImg && !isVid) return { error: `"${f.name}" não é imagem (JPG, PNG, WEBP) nem vídeo (MP4, MOV)` };
     if (isImg && f.size > MAX_IMAGE_BYTES) return { error: `"${f.name}" passa de 8 MB` };
     if (isVid && f.size > MAX_VIDEO_BYTES) return { error: `"${f.name}" passa de 300 MB` };
+  }
+  for (const n of ["FACEBOOK", "INSTAGRAM", "YOUTUBE"] as Network[]) {
+    const f = coverFile(n);
+    if (!f) continue;
+    if (!ALLOWED_IMAGE_TYPES.includes(f.type)) return { error: `A capa do ${LIMITS[n].label} precisa ser uma imagem JPG, PNG ou WEBP` };
+    if (f.size > MAX_IMAGE_BYTES) return { error: `A capa do ${LIMITS[n].label} passa de 8 MB` };
   }
   const videos = keptMedia.filter((m) => m.type === "VIDEO").length + files.filter((f) => f.type.startsWith("video/")).length;
   const imageCount = keptMedia.length + files.length - videos;
@@ -127,6 +141,15 @@ export async function savePost(
     scheduledAt = zonedToUtc(when, brand.timezone);
   }
 
+  // Capas: salva os arquivos novos antes da transação.
+  const covers: Partial<Record<Network, string | null>> = {};
+  for (const n of new Set(accounts.map((a) => a.network))) {
+    const f = coverFile(n);
+    if (f) covers[n] = await saveUpload(brandId, f);
+    else if (keepCover(n)) covers[n] = existing?.targets.find((t) => t.account.network === n && t.coverUrl)?.coverUrl ?? null;
+    else covers[n] = null;
+  }
+
   const status = intent === "draft" ? "DRAFT" : "SCHEDULED";
   const saved = await db.$transaction(async (tx) => {
     const data = { caption, scheduledAt, status, firstComment, notes } as const;
@@ -143,6 +166,8 @@ export async function savePost(
         kind: kindOf(a.network),
         title: a.network === "YOUTUBE" ? ytTitle || null : null,
         privacy: a.network === "YOUTUBE" ? ytPrivacy : null,
+        firstComment: netComment(a.network),
+        coverUrl: videos ? (covers[a.network] ?? null) : null,
       } as const;
       await tx.postTarget.upsert({
         where: { postId_accountId: { postId: post.id, accountId: a.id } },

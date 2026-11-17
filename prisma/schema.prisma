@@ -137,6 +137,10 @@ model PostTarget {
   // YouTube: título do vídeo e privacidade (private, unlisted, public).
   title       String?
   privacy     String?
+  // Comentário próprio desta rede (vazio = usa o primeiro comentário do post).
+  firstComment String?
+  // Capa do vídeo nesta rede (chave do arquivo em uploads).
+  coverUrl    String?
   status      PostStatus    @default(SCHEDULED)
   externalId  String?
   error       String?
