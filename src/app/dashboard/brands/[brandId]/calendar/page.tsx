@@ -78,7 +78,12 @@ export default async function CalendarPage({
   const where: Prisma.PostWhereInput = { brandId, scheduledAt: { gte: start, lt: end } };
   if (sp.net === "INSTAGRAM" || sp.net === "FACEBOOK" || sp.net === "YOUTUBE") where.targets = { some: { account: { network: sp.net } } };
   if (sp.status && sp.status in STATUS) where.status = sp.status as PostStatus;
-  if (sp.q) where.caption = { contains: sp.q, mode: "insensitive" };
+  if (sp.q) {
+    // MySQL (Hostinger) já ignora maiúsculas/minúsculas e não aceita "mode".
+    const filter: Record<string, unknown> = { contains: sp.q };
+    if (!process.env.DATABASE_URL?.startsWith("mysql")) filter.mode = "insensitive";
+    where.caption = filter as Prisma.StringFilter;
+  }
 
   const [posts, drafts] = await Promise.all([
     db.post.findMany({
