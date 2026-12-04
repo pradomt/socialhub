@@ -1,7 +1,62 @@
 # SocialHub
 
-Plataforma de publicação em redes sociais.
+Plataforma web para planejar, agendar, publicar e analisar posts em redes sociais.
+Primeira versão: **Instagram** e **Facebook** (via API da Meta).
 
-## Status
+## Roadmap do MVP
 
-Projeto em fase inicial.
+- [x] Base do projeto (Next.js + TypeScript + Tailwind + Prisma/PostgreSQL)
+- [x] Login por e-mail e senha, sessão em cookie assinado
+- [x] Marcas (cada marca agrupa contas sociais; vários usuários por marca)
+- [x] Conectar Instagram e Facebook (OAuth da Meta, tokens criptografados)
+- [x] Escolher quais Páginas/Instagrams ficam em cada marca
+- [x] Editor de post com imagens (carrossel), prévia por rede, rascunho, agendar ou publicar agora
+- [x] Planejador: visões Dia, Semana, Mês e Lista, clicar no horário para criar, arrastar para reagendar, filtros e busca
+- [x] Janela de criação: tipo por rede (Instagram Feed/Reel/Story, Facebook Post/Reel/Story), legenda por rede, contadores, primeiro comentário, notas, validação ao vivo
+- [x] Vídeo/Reels no Facebook e Instagram (upload direto, sem URL pública)
+- [x] Publicação automática no horário (agendador interno a cada 30s)
+- [ ] Analytics: seguidores, alcance e engajamento
+- [ ] YouTube (Shorts) e TikTok
+- [ ] Mapa de melhor horário, aprovação, biblioteca, filas automáticas, lixeira
+
+## Rodando localmente
+
+```bash
+cp .env.example .env          # ajuste SESSION_SECRET, TOKEN_ENCRYPTION_KEY e o app da Meta
+npm install
+npm run db:local              # banco próprio do SocialHub (pasta .localdb, porta 5434); deixe aberto
+                              # (ou use docker compose up -d e a porta 5432)
+npm run db:deploy             # cria/atualiza as tabelas
+npm run dev                   # http://localhost:3000
+```
+
+Com o banco local, use `DATABASE_URL="postgresql://postgres:postgres@localhost:5434/socialhub"`.
+O agendador roda junto com o site: enquanto `npm run dev` estiver aberto, os posts saem no horário.
+
+### Como funciona a publicação
+
+- **Facebook:** texto puro vai para o feed. Uma imagem vira foto, e várias imagens viram um post com todas.
+- **Instagram:** a API exige uma URL pública da imagem. Como o site pode rodar em `localhost`, a imagem é
+  enviada antes para a Página vinculada, sem publicar, e o Instagram usa o endereço gerado pelo Facebook.
+  Com 2 a 10 imagens, vira carrossel.
+- **Vídeo:** um vídeo vira Reel no Instagram (upload "resumable") e Reel ou vídeo no feed do Facebook.
+- **Primeiro comentário:** exige as permissões `instagram_manage_comments` e `pages_manage_engagement` no app da Meta.
+
+## Configurar o app da Meta
+
+Em developers.facebook.com → seu app → **Casos de uso**, adicione as permissões abaixo (em modo
+desenvolvimento não precisa de análise da Meta, basta ter papel no app):
+
+- **Gerenciar tudo na sua Página:** `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`,
+  `read_insights`, `business_management`, `pages_manage_engagement`, `pages_read_user_content`
+- **Instagram (configuração com login do Facebook):** `instagram_basic`, `instagram_content_publish`,
+  `instagram_manage_insights`, `instagram_manage_comments`
+
+Depois de mudar permissões, clique em **Atualizar conexão** na aba Contas da marca.
+
+## Estrutura
+
+- `prisma/schema.prisma` — modelo de dados (usuários, marcas, contas, posts, destinos, métricas)
+- `src/lib/` — banco (`db.ts`) e sessão (`session.ts`)
+- `src/app/actions.ts` — cadastro, login, logout e criação de marca
+- `src/app/dashboard/` — área logada

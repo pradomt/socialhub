@@ -1,0 +1,206 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  name         String?
+  passwordHash String
+  createdAt    DateTime     @default(now())
+  memberships  Membership[]
+}
+
+// Uma "marca" agrupa as contas sociais de um cliente/projeto.
+model Brand {
+  id          String          @id @default(cuid())
+  name        String
+  timezone    String          @default("America/Sao_Paulo")
+  createdAt   DateTime        @default(now())
+  memberships Membership[]
+  accounts    SocialAccount[]
+  posts       Post[]
+}
+
+enum Role {
+  OWNER
+  EDITOR
+  VIEWER
+}
+
+model Membership {
+  id      String @id @default(cuid())
+  userId  String
+  brandId String
+  role    Role   @default(OWNER)
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  brand   Brand  @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, brandId])
+}
+
+enum Network {
+  INSTAGRAM
+  FACEBOOK
+  YOUTUBE
+}
+
+// Conta conectada via OAuth (Página do Facebook ou conta profissional do Instagram).
+model SocialAccount {
+  id             String          @id @default(cuid())
+  brandId        String
+  network        Network
+  externalId     String
+  // Instagram: id da Página do Facebook vinculada (usada para subir mídia).
+  // YouTube: id da playlist de envios do canal.
+  parentExternalId String?
+  name           String
+  avatarUrl      String?
+  accessToken    String // criptografado (AES-256-GCM), ver src/lib/crypto.ts
+  tokenExpiresAt DateTime?
+  createdAt      DateTime        @default(now())
+  brand          Brand           @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  targets        PostTarget[]
+  snapshots      AccountMetric[]
+  contents       ContentItem[]
+  // Última coleta de métricas (para o dashboard) e o erro, se houve.
+  metricsSyncedAt DateTime?
+  metricsError    String?
+
+  @@unique([network, externalId, brandId])
+}
+
+enum PostStatus {
+  DRAFT
+  SCHEDULED
+  PUBLISHING
+  PUBLISHED
+  FAILED
+}
+
+model Post {
+  id          String       @id @default(cuid())
+  brandId     String
+  caption     String
+  scheduledAt DateTime?
+  status      PostStatus   @default(DRAFT)
+  // Comentário publicado logo depois do post (Instagram e Facebook).
+  firstComment String?
+  // Anotações internas, não são publicadas.
+  notes        String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  brand       Brand        @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  media       Media[]
+  targets     PostTarget[]
+
+  @@index([status, scheduledAt])
+}
+
+enum MediaType {
+  IMAGE
+  VIDEO
+}
+
+model Media {
+  id       String    @id @default(cuid())
+  postId   String
+  type     MediaType
+  url      String
+  position Int       @default(0)
+  post     Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+}
+
+// POST = Feed (Instagram: imagem/carrossel; Facebook: post de texto/foto/vídeo)
+enum TargetKind {
+  POST
+  REEL
+  STORY
+  // YouTube
+  SHORT
+  VIDEO
+}
+
+// Um post pode ir para várias contas; cada destino tem seu próprio resultado.
+model PostTarget {
+  id          String        @id @default(cuid())
+  postId      String
+  accountId   String
+  // Legenda personalizada para esta rede (vazio = usa a legenda do post).
+  caption     String?
+  kind        TargetKind    @default(POST)
+  // YouTube: título do vídeo e privacidade (private, unlisted, public).
+  title       String?
+  privacy     String?
+  status      PostStatus    @default(SCHEDULED)
+  externalId  String?
+  error       String?
+  publishedAt DateTime?
+  post        Post          @relation(fields: [postId], references: [id], onDelete: Cascade)
+  account     SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  metrics     PostMetric[]
+
+  @@unique([postId, accountId])
+}
+
+model AccountMetric {
+  id          String        @id @default(cuid())
+  accountId   String
+  date        DateTime      @db.Date
+  followers   Int?
+  reach       Int?
+  impressions Int?
+  // Visualizações (substituiu "impressões" na Meta), interações, visitas ao perfil.
+  views        Int?
+  interactions Int?
+  profileViews Int?
+  // Seguidores ganhos e perdidos no dia (quando a rede informa).
+  followsGained Int?
+  followsLost   Int?
+  account     SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, date])
+}
+
+// Cada publicação da conta na rede (feita pelo SocialHub ou não), com as métricas mais recentes.
+model ContentItem {
+  id           String        @id @default(cuid())
+  accountId    String
+  externalId   String
+  // POST, IMAGE, CAROUSEL, VIDEO, REEL, STORY
+  type         String
+  caption      String?
+  permalink    String?
+  thumbnailUrl String?
+  publishedAt  DateTime
+  likes        Int?
+  comments     Int?
+  shares       Int?
+  saves        Int?
+  reach        Int?
+  views        Int?
+  interactions Int?
+  updatedAt    DateTime      @updatedAt
+  account      SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, externalId])
+  @@index([accountId, publishedAt])
+}
+
+model PostMetric {
+  id          String     @id @default(cuid())
+  targetId    String
+  collectedAt DateTime   @default(now())
+  reach       Int?
+  impressions Int?
+  likes       Int?
+  comments    Int?
+  shares      Int?
+  saves       Int?
+  target      PostTarget @relation(fields: [targetId], references: [id], onDelete: Cascade)
+}
