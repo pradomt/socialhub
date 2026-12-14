@@ -24,7 +24,10 @@ export function unifiedConfig() {
   const configId = process.env.INSTAGRAM_CONFIG_ID;
   const baseUrl = process.env.APP_URL || "http://localhost:3000";
   if (!appId || !appSecret || !configId) return null;
-  return { appId, appSecret, configId, redirectUri: `${baseUrl}/api/instagram/callback` };
+  // A Meta só aceita retorno https. No localhost, dá para cadastrar
+  // https://localhost:3000/api/instagram/callback e definir INSTAGRAM_REDIRECT_URI com ele.
+  const redirectUri = process.env.INSTAGRAM_REDIRECT_URI || `${baseUrl}/api/instagram/callback`;
+  return { appId, appSecret, configId, redirectUri };
 }
 
 export function unifiedAuthUrl(state: string) {
