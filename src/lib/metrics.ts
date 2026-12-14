@@ -1,9 +1,10 @@
 import "server-only";
 import type { SocialAccount } from "@prisma/client";
-import { decrypt } from "@/lib/crypto";
+import { decrypt, encrypt } from "@/lib/crypto";
+import { IG_REFRESH_BEFORE_MS, refreshInstagramToken } from "@/lib/meta/instagram-login";
 import { db } from "@/lib/db";
 import { accessToken, dailyAnalytics, durationSeconds, myChannels, recentVideos } from "@/lib/google/youtube";
-import { graphGet } from "@/lib/meta/graph";
+import { graphGet, isInstagramLoginToken } from "@/lib/meta/graph";
 
 // Coleta métricas das contas (Facebook e Instagram) e guarda um registro por dia.
 // A Meta muda e desativa métricas com frequência, então tudo aqui é tolerante:
@@ -564,7 +565,33 @@ async function continueHistories() {
 
 // Chamado pelo agendador: atualiza contas sem coleta nas últimas 6 horas
 // e continua históricos longos que ficaram pela metade.
+// Tokens do login do Instagram valem 60 dias: renova antes de vencer.
+async function refreshInstagramTokens() {
+  const soon = new Date(Date.now() + IG_REFRESH_BEFORE_MS);
+  const accounts = await db.socialAccount.findMany({
+    where: { network: "INSTAGRAM", parentExternalId: null, tokenExpiresAt: { not: null, lt: soon } },
+  });
+  for (const acc of accounts) {
+    // Só tokens do login do Instagram ("IG...") se renovam assim.
+    if (!isInstagramLoginToken(decrypt(acc.accessToken))) continue;
+    try {
+      const r = await refreshInstagramToken(decrypt(acc.accessToken));
+      if (!r.access_token) throw new Error("resposta sem token");
+      await db.socialAccount.update({
+        where: { id: acc.id },
+        data: {
+          accessToken: encrypt(r.access_token),
+          tokenExpiresAt: new Date(Date.now() + (r.expires_in ?? 60 * 24 * 3600) * 1000),
+        },
+      });
+    } catch (err) {
+      console.error(`[instagram] não foi possível renovar o acesso de ${acc.name}:`, err);
+    }
+  }
+}
+
 export async function syncStaleAccounts() {
+  await refreshInstagramTokens().catch((err) => console.error("[instagram]", err));
   const stale = await db.socialAccount.findMany({
     where: { OR: [{ metricsSyncedAt: null }, { metricsSyncedAt: { lt: new Date(Date.now() - SYNC_EVERY_MS) } }] },
     select: { id: true },

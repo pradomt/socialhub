@@ -3,7 +3,7 @@ import { requireBrand } from "@/lib/access";
 import { saveAccountSelection } from "../../actions";
 import { AccountAvatar } from "../../ui";
 
-// Depois do login da Meta, todas as Páginas do usuário chegam aqui.
+// Depois do login da Meta, todas as Páginas (ou Instagrams) do perfil chegam aqui.
 // Ele marca as que pertencem a esta marca; as desmarcadas são removidas dela.
 export default async function SelectAccountsPage({ params }: { params: Promise<{ brandId: string }> }) {
   const { brandId } = await params;
@@ -12,6 +12,9 @@ export default async function SelectAccountsPage({ params }: { params: Promise<{
   const pages = accounts.filter((a) => a.network === "FACEBOOK");
   const igByPage = new Map(accounts.filter((a) => a.network === "INSTAGRAM").map((a) => [a.parentExternalId, a]));
   const channels = accounts.filter((a) => a.network === "YOUTUBE");
+  // Instagram sem Página nesta marca (login do Instagram, ou Página não trazida): aparece sozinho.
+  const pageIds = new Set(pages.map((p) => p.externalId));
+  const loneIg = accounts.filter((a) => a.network === "INSTAGRAM" && !(a.parentExternalId && pageIds.has(a.parentExternalId)));
   const save = saveAccountSelection.bind(null, brand.id);
 
   return (
@@ -30,6 +33,11 @@ export default async function SelectAccountsPage({ params }: { params: Promise<{
             </li>
           );
         })}
+        {loneIg.map((ig) => (
+          <li key={ig.id} className="py-3">
+            <Option id={ig.id} label={`@${ig.name}`} sub="Instagram" account={ig} />
+          </li>
+        ))}
         {channels.map((c) => (
           <li key={c.id} className="py-3">
             <Option id={c.id} label={c.name} sub="Canal do YouTube" account={c} />

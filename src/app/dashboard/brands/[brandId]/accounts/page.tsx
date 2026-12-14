@@ -6,7 +6,13 @@ import { AccountAvatar, networkLabel } from "../ui";
 const MESSAGES: Record<string, { text: string; ok: boolean }> = {
   ok: { text: "Contas atualizadas.", ok: true },
   cancelado: { text: "Conexão cancelada.", ok: false },
-  "sem-paginas": { text: "Nenhuma Página do Facebook foi encontrada nessa conta.", ok: false },
+  "sem-paginas": { text: "Nenhuma Página do Facebook foi encontrada nesse perfil.", ok: false },
+  "sem-instagram": {
+    text: "Nenhuma Página desse perfil do Facebook tem Instagram profissional vinculado. Use o botão Conectar Instagram, que entra direto pelo login do Instagram.",
+    ok: false,
+  },
+  "ig-ok": { text: "Instagram conectado.", ok: true },
+  "ig-config": { text: "Falta INSTAGRAM_CONFIG_ID (ID da configuração do login unificado) no arquivo .env.", ok: false },
   erro: { text: "Não foi possível conectar. Tente de novo.", ok: false },
   "yt-ok": { text: "Canal do YouTube conectado.", ok: true },
   "yt-sem-canal": { text: "Essa conta Google não tem canal do YouTube. Crie o canal no YouTube e tente de novo.", ok: false },
@@ -18,10 +24,10 @@ export default async function AccountsPage({
   searchParams,
 }: {
   params: Promise<{ brandId: string }>;
-  searchParams: Promise<{ meta?: string }>;
+  searchParams: Promise<{ meta?: string; detalhe?: string }>;
 }) {
   const { brandId } = await params;
-  const { meta } = await searchParams;
+  const { meta, detalhe } = await searchParams;
   const { brand } = await requireBrand(brandId);
   const accounts = await db.socialAccount.findMany({
     where: { brandId },
@@ -34,6 +40,7 @@ export default async function AccountsPage({
       {notice && (
         <p className={`rounded-lg px-4 py-2 text-sm ${notice.ok ? "bg-green-50 text-green-800" : "bg-amber-50 text-amber-800"}`}>
           {notice.text}
+          {detalhe && <span className="mt-1 block text-xs opacity-80">Detalhe: {detalhe}</span>}
         </p>
       )}
       <section className="rounded-xl border bg-white p-4 space-y-4">
@@ -55,25 +62,45 @@ export default async function AccountsPage({
               {accounts.some((a) => a.network === "YOUTUBE") ? "Reconectar YouTube" : "Conectar YouTube"}
             </a>
             <a
-              href={`/api/meta/connect?brandId=${brand.id}`}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+              href={`/api/meta/connect?brandId=${brand.id}&mode=facebook`}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
             >
-              {accounts.some((a) => a.network !== "YOUTUBE") ? "Atualizar Instagram e Facebook" : "Conectar Instagram e Facebook"}
+              {accounts.some((a) => a.network === "FACEBOOK") ? "Conectar outro Facebook" : "Conectar Facebook"}
+            </a>
+            <a
+              href={`/api/instagram/connect?brandId=${brand.id}`}
+              className="rounded-lg bg-pink-600 px-4 py-2 text-sm font-medium text-white hover:bg-pink-700"
+            >
+              {accounts.some((a) => a.network === "INSTAGRAM") ? "Conectar outro Instagram" : "Conectar Instagram"}
             </a>
           </div>
         </div>
-        {accounts.length === 0 ? (
-          <p className="text-sm text-slate-600">
-            Conecte suas Páginas do Facebook. Os perfis profissionais do Instagram vinculados a elas entram juntos, e
-            depois você escolhe quais ficam nesta marca.
+        <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600 space-y-1">
+          <p>
+            <strong>Facebook:</strong> entra com o perfil do Facebook que administra a Página. Para usar outro perfil, saia do
+            Facebook neste navegador antes (ou use uma janela anônima).
           </p>
+          <p>
+            <strong>Instagram:</strong> entra com o Instagram (conta profissional) e você escolhe a conta, mesmo que ela seja de
+            outro dono ou não tenha Página vinculada.{" "}
+            <a href={`/api/meta/connect?brandId=${brand.id}&mode=instagram`} className="text-indigo-700 underline">
+              Ou trazer o Instagram vinculado a uma Página do Facebook
+            </a>
+            .
+          </p>
+        </div>
+        {accounts.length === 0 ? (
+          <p className="text-sm text-slate-600">Nenhuma conta conectada ainda nesta marca.</p>
         ) : (
           <ul className="divide-y">
             {accounts.map((a) => (
               <li key={a.id} className="flex items-center gap-3 py-2">
                 <AccountAvatar account={a} />
                 <span className="text-sm text-slate-900">{a.name}</span>
-                <span className="ml-auto text-xs text-slate-500">{networkLabel(a.network)}</span>
+                <span className="ml-auto text-xs text-slate-500">
+                  {networkLabel(a.network)}
+                  {a.network === "INSTAGRAM" && (a.parentExternalId ? " · pela Página" : " · sem Página")}
+                </span>
               </li>
             ))}
           </ul>

@@ -197,7 +197,7 @@ foreach ($k in @("META_APP_ID", "META_APP_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_C
   if ($local[$k]) { $vars[$k] = $local[$k] } else { $missing += $k }
 }
 if (-not $vars["META_APP_ID"]) { $vars["META_APP_ID"] = "1445771471071378"; $missing = @($missing | Where-Object { $_ -ne "META_APP_ID" }) }
-foreach ($k in @("META_GRAPH_VERSION", "ALLOW_SIGNUP")) { if ($local[$k]) { $vars[$k] = $local[$k] } }
+foreach ($k in @("META_GRAPH_VERSION", "ALLOW_SIGNUP", "INSTAGRAM_APP_ID", "INSTAGRAM_APP_SECRET", "INSTAGRAM_CONFIG_ID")) { if ($local[$k]) { $vars[$k] = $local[$k] } }
 if ($missing.Count -gt 0) {
   Write-Host "    Atenção: não achei no .env do computador: $($missing -join ', ')." -ForegroundColor Yellow
   Write-Host "    O site sobe, mas a conexão com essas redes só funciona depois de adicionar esses valores." -ForegroundColor Yellow
