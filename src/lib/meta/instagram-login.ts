@@ -37,6 +37,9 @@ export function unifiedAuthUrl(state: string) {
   url.searchParams.set("response_type", "code");
   url.searchParams.set("override_default_response_type", "true");
   url.searchParams.set("state", state);
+  // Igual ao "URL de login" que o painel da Meta gera: sempre pede login,
+  // assim dá para entrar com outra conta.
+  url.searchParams.set("prompt", "login");
   return url;
 }
 
