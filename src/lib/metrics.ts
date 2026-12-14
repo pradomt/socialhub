@@ -4,7 +4,7 @@ import { decrypt, encrypt } from "@/lib/crypto";
 import { IG_REFRESH_BEFORE_MS, refreshInstagramToken } from "@/lib/meta/instagram-login";
 import { db } from "@/lib/db";
 import { accessToken, dailyAnalytics, durationSeconds, myChannels, recentVideos } from "@/lib/google/youtube";
-import { graphGet } from "@/lib/meta/graph";
+import { graphGet, isInstagramLoginToken } from "@/lib/meta/graph";
 
 // Coleta métricas das contas (Facebook e Instagram) e guarda um registro por dia.
 // A Meta muda e desativa métricas com frequência, então tudo aqui é tolerante:
@@ -572,6 +572,8 @@ async function refreshInstagramTokens() {
     where: { network: "INSTAGRAM", parentExternalId: null, tokenExpiresAt: { not: null, lt: soon } },
   });
   for (const acc of accounts) {
+    // Só tokens do login do Instagram ("IG...") se renovam assim.
+    if (!isInstagramLoginToken(decrypt(acc.accessToken))) continue;
     try {
       const r = await refreshInstagramToken(decrypt(acc.accessToken));
       if (!r.access_token) throw new Error("resposta sem token");

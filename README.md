@@ -53,7 +53,20 @@ desenvolvimento não precisa de análise da Meta, basta ter papel no app):
 - **Instagram (configuração com login do Facebook):** `instagram_basic`, `instagram_content_publish`,
   `instagram_manage_insights`, `instagram_manage_comments`
 
-### Conectar Instagram sem Página (login do Instagram)
+### Conectar Instagram sem Página (login unificado, apps novos)
+
+Apps da Meta criados recentemente não têm mais o "login do Instagram"; usam o **login unificado**:
+
+1. **Casos de uso** → Instagram → **Personalizar** → **Configuração da API com login unificado** →
+   **Criar nova configuração** (token de usuário do sistema, ativo: conta do Instagram). Em "Editar permissões",
+   inclua `instagram_content_publish`, `instagram_manage_comments` e `instagram_manage_insights`.
+2. Em **URL de redirecionamento**, cadastre `https://SEU-DOMINIO/api/instagram/callback` e salve.
+3. Copie o **ID da configuração** para `INSTAGRAM_CONFIG_ID` no `.env` (usa o mesmo `META_APP_ID`/`META_APP_SECRET`).
+4. Em modo desenvolvimento, convide a conta como **Testador do Instagram** e aceite o convite no Instagram.
+
+Com `INSTAGRAM_CONFIG_ID` definido, o botão usa o login unificado. Sem ele, usa o login do Instagram abaixo.
+
+### Conectar Instagram sem Página (login do Instagram, apps antigos)
 
 O botão **Conectar Instagram** usa a "API do Instagram com login do Instagram", que não precisa de Página do
 Facebook e aceita contas de outros donos. No mesmo app da Meta:

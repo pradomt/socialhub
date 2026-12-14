@@ -12,7 +12,7 @@ const MESSAGES: Record<string, { text: string; ok: boolean }> = {
     ok: false,
   },
   "ig-ok": { text: "Instagram conectado.", ok: true },
-  "ig-config": { text: "Faltam INSTAGRAM_APP_ID e INSTAGRAM_APP_SECRET no arquivo .env.", ok: false },
+  "ig-config": { text: "Falta INSTAGRAM_CONFIG_ID (ID da configuração do login unificado) no arquivo .env.", ok: false },
   erro: { text: "Não foi possível conectar. Tente de novo.", ok: false },
   "yt-ok": { text: "Canal do YouTube conectado.", ok: true },
   "yt-sem-canal": { text: "Essa conta Google não tem canal do YouTube. Crie o canal no YouTube e tente de novo.", ok: false },
@@ -81,8 +81,8 @@ export default async function AccountsPage({
             Facebook neste navegador antes (ou use uma janela anônima).
           </p>
           <p>
-            <strong>Instagram:</strong> entra direto com o usuário e a senha do Instagram (conta profissional), mesmo que ele
-            seja de outro dono ou não tenha Página vinculada.{" "}
+            <strong>Instagram:</strong> entra com o Instagram (conta profissional) e você escolhe a conta, mesmo que ela seja de
+            outro dono ou não tenha Página vinculada.{" "}
             <a href={`/api/meta/connect?brandId=${brand.id}&mode=instagram`} className="text-indigo-700 underline">
               Ou trazer o Instagram vinculado a uma Página do Facebook
             </a>
@@ -99,7 +99,7 @@ export default async function AccountsPage({
                 <span className="text-sm text-slate-900">{a.name}</span>
                 <span className="ml-auto text-xs text-slate-500">
                   {networkLabel(a.network)}
-                  {a.network === "INSTAGRAM" && (a.parentExternalId ? " · pela Página" : " · login do Instagram")}
+                  {a.network === "INSTAGRAM" && (a.parentExternalId ? " · pela Página" : " · sem Página")}
                 </span>
               </li>
             ))}

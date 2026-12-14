@@ -1,5 +1,5 @@
 import "server-only";
-import { IG_GRAPH, graphGet } from "./graph";
+import { GRAPH, IG_GRAPH, graphGet } from "./graph";
 
 // Login do Instagram ("Instagram API com login do Instagram"): conecta uma conta
 // profissional do Instagram sem precisar de Página do Facebook vinculada.
@@ -14,6 +14,59 @@ export const INSTAGRAM_SCOPES = [
 
 // Tokens do login do Instagram valem 60 dias; renovamos quando faltam menos de 20.
 export const IG_REFRESH_BEFORE_MS = 20 * 24 * 60 * 60 * 1000;
+
+// Login unificado (apps novos da Meta): usa o ID e a chave do app da META e um
+// "ID de configuração" criado em Casos de uso > Instagram > Configuração da API com login unificado.
+// O token é de "usuário do sistema" (graph.facebook.com) e normalmente não expira.
+export function unifiedConfig() {
+  const appId = process.env.META_APP_ID;
+  const appSecret = process.env.META_APP_SECRET;
+  const configId = process.env.INSTAGRAM_CONFIG_ID;
+  const baseUrl = process.env.APP_URL || "http://localhost:3000";
+  if (!appId || !appSecret || !configId) return null;
+  return { appId, appSecret, configId, redirectUri: `${baseUrl}/api/instagram/callback` };
+}
+
+export function unifiedAuthUrl(state: string) {
+  const cfg = unifiedConfig();
+  if (!cfg) throw new Error("META_APP_ID, META_APP_SECRET e INSTAGRAM_CONFIG_ID precisam estar definidos");
+  const url = new URL(process.env.META_OAUTH_URL || "https://www.facebook.com/dialog/oauth");
+  url.searchParams.set("client_id", cfg.appId);
+  url.searchParams.set("config_id", cfg.configId);
+  url.searchParams.set("redirect_uri", cfg.redirectUri);
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("override_default_response_type", "true");
+  url.searchParams.set("state", state);
+  return url;
+}
+
+export async function exchangeUnifiedCode(code: string) {
+  const cfg = unifiedConfig();
+  if (!cfg) throw new Error("META_APP_ID, META_APP_SECRET e INSTAGRAM_CONFIG_ID precisam estar definidos");
+  return graphGet<{ access_token: string; expires_in?: number }>(`${GRAPH}/oauth/access_token`, {
+    client_id: cfg.appId,
+    client_secret: cfg.appSecret,
+    redirect_uri: cfg.redirectUri,
+    code: code.replace(/#_$/, ""),
+  });
+}
+
+export type AssignedInstagram = { id: string; username?: string; profile_picture_url?: string };
+
+// Contas do Instagram que a pessoa escolheu compartilhar no login unificado.
+export async function assignedInstagramAccounts(token: string): Promise<AssignedInstagram[]> {
+  const r = await graphGet<{ data?: AssignedInstagram[] }>("/me/assigned_instagram_accounts", { access_token: token });
+  const out: AssignedInstagram[] = [];
+  for (const a of r.data ?? []) {
+    try {
+      const info = await graphGet<AssignedInstagram>(`/${a.id}`, { fields: "id,username,profile_picture_url", access_token: token });
+      out.push({ ...a, ...info, id: a.id });
+    } catch {
+      out.push(a);
+    }
+  }
+  return out;
+}
 
 export function instagramConfig() {
   const appId = process.env.INSTAGRAM_APP_ID;
