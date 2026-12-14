@@ -4,16 +4,39 @@ import { db } from "@/lib/db";
 
 const DAY = 86_400_000;
 export const PERIODS = [7, 30, 90] as const;
+// "ano" = de 1º de janeiro do ano atual até hoje.
+export type Period = (typeof PERIODS)[number] | "ano";
 export type SortKey = "interactions" | "views" | "reach";
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
+
+export function parsePeriod(v: string | null | undefined): Period {
+  if (v === "ano") return "ano";
+  return PERIODS.includes(Number(v) as 7) ? (Number(v) as Period) : 30;
+}
+
+// Dias do período e do período anterior usado na comparação.
+// "Este ano" compara com o mesmo trecho do ano passado (1/1 até a mesma data).
+export function periodKeys(period: Period, now = new Date()) {
+  const todayKey = iso(now);
+  if (period === "ano") {
+    const y = Number(todayKey.slice(0, 4));
+    const today = new Date(`${todayKey}T00:00:00Z`);
+    const days = Math.round((today.getTime() - Date.UTC(y, 0, 1)) / DAY) + 1;
+    const prevEnd = new Date(Date.UTC(y - 1, today.getUTCMonth(), today.getUTCDate()));
+    const prevDays = Math.round((prevEnd.getTime() - Date.UTC(y - 1, 0, 1)) / DAY) + 1;
+    return { keys: periodDays(todayKey, days), prevKeys: periodDays(iso(prevEnd), prevDays) };
+  }
+  const keys = periodDays(todayKey, period);
+  return { keys, prevKeys: periodDays(iso(new Date(new Date(`${keys[0]}T00:00:00Z`).getTime() - DAY)), period) };
+}
 
 export function periodDays(endKey: string, days: number) {
   const end = new Date(`${endKey}T00:00:00Z`).getTime();
   return Array.from({ length: days }, (_, i) => iso(new Date(end - (days - 1 - i) * DAY)));
 }
 
-export async function loadOverview(brandId: string, days: number, net: Network | null, sort: SortKey) {
+export async function loadOverview(brandId: string, period: Period, net: Network | null, sort: SortKey) {
   const accounts = await db.socialAccount.findMany({
     where: { brandId, ...(net ? { network: net } : {}) },
     orderBy: [{ network: "asc" }, { name: "asc" }],
@@ -22,9 +45,7 @@ export async function loadOverview(brandId: string, days: number, net: Network |
   const allNetworks = (
     await db.socialAccount.findMany({ where: { brandId }, distinct: ["network"], select: { network: true }, orderBy: { network: "asc" } })
   ).map((a) => a.network);
-  const todayKey = iso(new Date());
-  const keys = periodDays(todayKey, days);
-  const prevKeys = periodDays(iso(new Date(new Date(`${keys[0]}T00:00:00Z`).getTime() - DAY)), days);
+  const { keys, prevKeys } = periodKeys(period);
   const from = new Date(`${prevKeys[0]}T00:00:00Z`);
   const start = new Date(`${keys[0]}T00:00:00Z`);
 
@@ -98,7 +119,8 @@ export async function loadOverview(brandId: string, days: number, net: Network |
 
   // Interações das contas: se a rede não informar por dia, usa a soma das publicações.
   const interactionsTotal = total(interactions) ?? (inPeriod.length ? inPeriod.reduce((a, c) => a + (c.interactions ?? 0), 0) : null);
-  const prevContents = contents.filter((c) => c.publishedAt < start);
+  const prevEnd = new Date(new Date(`${prevKeys[prevKeys.length - 1]}T00:00:00Z`).getTime() + DAY);
+  const prevContents = contents.filter((c) => c.publishedAt < prevEnd && c.publishedAt < start);
   const prevInteractions =
     total(byNetDay("interactions", prevKeys)) ?? (prevContents.length ? prevContents.reduce((a, c) => a + (c.interactions ?? 0), 0) : null);
 
@@ -106,6 +128,19 @@ export async function loadOverview(brandId: string, days: number, net: Network |
   const earliest = metrics.find((m) => m.views !== null || m.interactions !== null || m.reach !== null)?.date;
   const canCompare = !!earliest && earliest.getTime() <= from.getTime();
   const prevOr = (v: number | null) => (canCompare ? v : null);
+
+  // Primeiro dia com total de seguidores guardado, por rede. Se for depois do início do
+  // período, o "ganho no período" só vale a partir dessa data.
+  const followersFrom = networks.map((n) => {
+    const i = followers[n].findIndex((v) => v !== null);
+    return { network: n, date: i < 0 ? null : keys[i] };
+  });
+  const lateFollowers = followersFrom.filter((f) => f.date !== null && f.date > keys[0]);
+
+  // Totais das publicações do período (curtidas, comentários, compartilhamentos).
+  const sumField = (f: "likes" | "comments" | "shares") =>
+    inPeriod.some((c) => c[f] !== null) ? inPeriod.reduce((a, c) => a + (c[f] ?? 0), 0) : null;
+  const postTotals = { likes: sumField("likes"), comments: sumField("comments"), shares: sumField("shares") };
 
   const top = [...inPeriod].sort((a, b) => (b[sort] ?? -1) - (a[sort] ?? -1)).slice(0, 10);
 
@@ -117,6 +152,9 @@ export async function loadOverview(brandId: string, days: number, net: Network |
     networks,
     allNetworks,
     keys,
+    followersFrom,
+    lateFollowers,
+    postTotals,
     hasData: metrics.length > 0 || contents.length > 0,
     lastSync: accounts.reduce<Date | null>((a, x) => (x.metricsSyncedAt && (!a || x.metricsSyncedAt > a) ? x.metricsSyncedAt : a), null),
     kpis: {
@@ -125,6 +163,11 @@ export async function loadOverview(brandId: string, days: number, net: Network |
         delta: followersNow !== null && followersStart !== null ? followersNow - followersStart : null,
         prevDelta: prevOr(prevGrowth),
         perNet: perNet(followers, lastOf),
+        // Primeiro valor guardado no período, por rede (para "início → agora").
+        startPerNet: networks.map((n) => {
+          const i = followers[n].findIndex((v) => v !== null);
+          return { network: n, value: i < 0 ? null : followers[n][i], date: i < 0 ? null : keys[i] };
+        }),
       },
       views: { value: total(views), prev: prevOr(total(byNetDay("views", prevKeys))), perNet: perNet(views, sum) },
       interactions: { value: interactionsTotal, prev: prevOr(prevInteractions), perNet: perNet(interactions, sum) },

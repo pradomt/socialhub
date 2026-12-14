@@ -71,6 +71,9 @@ model SocialAccount {
   // Última coleta de métricas (para o dashboard) e o erro, se houve.
   metricsSyncedAt DateTime?
   metricsError    String?
+  // Histórico longo (ex.: "Este ano"): data pedida e até onde já foi buscado.
+  historyWanted   DateTime?
+  historyFrom     DateTime?
 
   @@unique([network, externalId, brandId])
 }
