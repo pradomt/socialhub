@@ -14,6 +14,10 @@ const BACKFILL_DAYS = 30; // primeira coleta: últimos 30 dias (limite do Instag
 const REFRESH_DAYS = 3; // coletas seguintes: só os últimos dias
 const MAX_POSTS = 50;
 const SYNC_EVERY_MS = 6 * 3_600_000;
+// Histórico longo ("Este ano"): tamanho máximo de cada pedido à Meta.
+const IG_WINDOW_DAYS = 30; // Instagram aceita no máximo 30 dias por pedido
+const FB_WINDOW_DAYS = 90; // Página do Facebook aceita até ~93 dias por pedido
+const IG_FOLLOWERS_DAYS = 30; // novos seguidores do Instagram: a Meta só guarda 30 dias
 
 type Series = { name: string; values?: { value: unknown; end_time: string }[]; total_value?: { value: unknown } };
 type Daily = Partial<Record<"followers" | "reach" | "views" | "interactions" | "profileViews" | "followsGained" | "followsLost", number>>;
@@ -43,6 +47,14 @@ const unix = (d: Date) => String(Math.floor(d.getTime() / 1000));
 // Métricas que a API recusou nesta execução do servidor, para não pedir de novo.
 const rejected = new Set<string>();
 
+// Limite de chamadas da Meta: não é culpa da métrica, então não marca como recusada.
+const isRateLimit = (err: unknown) => /limit reached|too many calls|rate limit|limite de/i.test(err instanceof Error ? err.message : String(err));
+
+// Executa em grupos pequenos, para não estourar o limite da Meta nem demorar demais.
+async function inChunks<T>(items: T[], size: number, fn: (item: T) => Promise<void>) {
+  for (let i = 0; i < items.length; i += size) await Promise.all(items.slice(i, i + size).map(fn));
+}
+
 // Pede várias métricas de uma vez; se a API recusar, tenta uma a uma e lembra as inválidas.
 // "scope" separa métricas de conta e de publicação (ex.: "ig-account", "fb-post").
 async function insights(scope: string, path: string, metrics: string[], params: Record<string, string>, token: string) {
@@ -52,7 +64,8 @@ async function insights(scope: string, path: string, metrics: string[], params: 
   try {
     const r = await graphGet<{ data: Series[] }>(path, { ...params, metric: wanted.join(","), access_token: token });
     return r.data ?? [];
-  } catch {
+  } catch (err) {
+    if (isRateLimit(err)) throw err;
     if (wanted.length === 1) {
       rejected.add(key(wanted[0]));
       return [];
@@ -62,7 +75,8 @@ async function insights(scope: string, path: string, metrics: string[], params: 
       try {
         const r = await graphGet<{ data: Series[] }>(path, { ...params, metric: m, access_token: token });
         out.push(...(r.data ?? []));
-      } catch {
+      } catch (e) {
+        if (isRateLimit(e)) throw e;
         rejected.add(key(m));
       }
     }
@@ -81,6 +95,36 @@ async function saveDaily(accountId: string, byDay: Map<number, Daily>) {
   }
 }
 
+// Recalcula o total de seguidores dos dias anteriores a partir de ganhos e perdas,
+// andando de "until" (dia com total conhecido) para trás até "since".
+// Um total já guardado num dia vale mais que o calculado e vira o novo ponto de partida.
+async function rebuildFollowers(accountId: string, since: Date, until: Date) {
+  const rows = await db.accountMetric.findMany({ where: { accountId, date: { gte: since, lte: until } } });
+  const byT = new Map(rows.map((r) => [r.date.getTime(), r]));
+  let next = byT.get(until.getTime());
+  let running = next?.followers ?? null;
+  if (running === null || running === undefined) return;
+  for (let t = until.getTime() - DAY; t >= since.getTime(); t -= DAY) {
+    // O dia "until" costuma não ter ganhos/perdas ainda (dia em andamento): conta como sem mudança.
+    const first = t === until.getTime() - DAY;
+    if ((next?.followsGained == null || next?.followsLost == null) && !first) break;
+    running -= (next?.followsGained ?? 0) - (next?.followsLost ?? 0);
+    const row = byT.get(t);
+    if (row?.followers != null) {
+      running = row.followers;
+    } else {
+      const date = new Date(t);
+      const saved = await db.accountMetric.upsert({
+        where: { accountId_date: { accountId, date } },
+        create: { accountId, date, followers: running },
+        update: { followers: running },
+      });
+      byT.set(t, saved);
+    }
+    next = byT.get(t);
+  }
+}
+
 function put(byDay: Map<number, Daily>, date: Date, field: keyof Daily, value: number | undefined) {
   if (value === undefined) return;
   const t = date.getTime();
@@ -89,36 +133,49 @@ function put(byDay: Map<number, Daily>, date: Date, field: keyof Daily, value: n
 
 // ---------- Instagram ----------
 
-async function syncInstagram(acc: SocialAccount, token: string, days: number) {
-  const id = acc.externalId;
-  const today = utcDay(new Date());
-  const profile = await graphGet<{ followers_count?: number; media_count?: number }>(`/${id}`, {
+async function igProfile(acc: SocialAccount, token: string) {
+  const profile = await graphGet<{ followers_count?: number; media_count?: number }>(`/${acc.externalId}`, {
     fields: "followers_count,media_count",
     access_token: token,
   });
+  const today = utcDay(new Date());
   await db.accountMetric.upsert({
     where: { accountId_date: { accountId: acc.id, date: today } },
     create: { accountId: acc.id, date: today, followers: profile.followers_count },
     update: { followers: profile.followers_count },
   });
+}
 
+// Números por dia entre "since" (inclusive) e "until" (exclusive), em pedidos de até 30 dias.
+async function igDaily(acc: SocialAccount, token: string, since: Date, until: Date) {
+  const id = acc.externalId;
+  const today = utcDay(new Date());
+  // Pedidos antigos usam outra "lista de recusadas", para não atrapalhar a coleta normal.
+  const old = since.getTime() < today.getTime() - IG_FOLLOWERS_DAYS * DAY;
+  const scope = old ? "ig-account-hist" : "ig-account";
   const byDay = new Map<number, Daily>();
-  const since = new Date(today.getTime() - days * DAY);
-  // Séries diárias (alcance e novos seguidores).
-  const series = await insights("ig-account", `/${id}/insights`, ["reach", "follower_count"], {
-    period: "day",
-    since: unix(since),
-    until: unix(today),
-  }, token);
-  for (const s of series) {
-    for (const v of s.values ?? []) {
-      put(byDay, dayFromEnd(v.end_time), s.name === "reach" ? "reach" : "followsGained", num(v.value));
+  for (let ws = since.getTime(); ws < until.getTime(); ws += IG_WINDOW_DAYS * DAY) {
+    const we = Math.min(ws + IG_WINDOW_DAYS * DAY, until.getTime());
+    const recent = ws >= today.getTime() - IG_FOLLOWERS_DAYS * DAY;
+    // Séries diárias (alcance e, nos últimos 30 dias, novos seguidores).
+    const series = await insights(scope, `/${id}/insights`, recent ? ["reach", "follower_count"] : ["reach"], {
+      period: "day",
+      since: unix(new Date(ws)),
+      until: unix(new Date(we)),
+    }, token);
+    for (const s of series) {
+      for (const v of s.values ?? []) {
+        const d = dayFromEnd(v.end_time);
+        if (d.getTime() < ws || d.getTime() >= we) continue;
+        put(byDay, d, s.name === "reach" ? "reach" : "followsGained", num(v.value));
+      }
     }
   }
   // Métricas que só existem como total do período: pedimos dia a dia.
-  for (let i = days; i >= 1; i--) {
-    const d = new Date(today.getTime() - i * DAY);
-    const totals = await insights("ig-account", `/${id}/insights`, ["views", "total_interactions", "profile_views"], {
+  const days: Date[] = [];
+  for (let t = since.getTime(); t < until.getTime(); t += DAY) days.push(new Date(t));
+  await inChunks(days, 5, async (d) => {
+    const totals = await insights(scope, `/${id}/insights`, ["views", "total_interactions", "profile_views"], {
       period: "day",
       metric_type: "total_value",
       since: unix(d),
@@ -128,10 +185,12 @@ async function syncInstagram(acc: SocialAccount, token: string, days: number) {
       const field = s.name === "views" ? "views" : s.name === "total_interactions" ? "interactions" : "profileViews";
       put(byDay, d, field, num(s.total_value?.value));
     }
-  }
+  });
   await saveDaily(acc.id, byDay);
+}
 
-  // Publicações recentes e suas métricas.
+// Publicações e suas métricas. Sem "since": só as mais recentes. Com "since": todas desde essa data.
+async function igMedia(acc: SocialAccount, token: string, since?: Date) {
   type Media = {
     id: string;
     caption?: string;
@@ -144,12 +203,21 @@ async function syncInstagram(acc: SocialAccount, token: string, days: number) {
     thumbnail_url?: string;
     media_url?: string;
   };
-  const media = await graphGet<{ data: Media[] }>(`/${id}/media`, {
+  type Page = { data: Media[]; paging?: { next?: string } };
+  const all: Media[] = [];
+  let page: Page = await graphGet<Page>(`/${acc.externalId}/media`, {
     fields: "id,caption,media_type,media_product_type,permalink,timestamp,like_count,comments_count,thumbnail_url,media_url",
     limit: String(MAX_POSTS),
     access_token: token,
   });
-  for (const m of media.data ?? []) {
+  for (;;) {
+    const items = page.data ?? [];
+    all.push(...items.filter((m) => !since || new Date(m.timestamp) >= since));
+    const last = items[items.length - 1];
+    if (!since || !page.paging?.next || !last || new Date(last.timestamp) < since) break;
+    page = await graphGet<Page>(page.paging.next, {});
+  }
+  await inChunks(all, 5, async (m) => {
     const type =
       m.media_product_type === "REELS" ? "REEL" : m.media_type === "CAROUSEL_ALBUM" ? "CAROUSEL" : m.media_type === "VIDEO" ? "VIDEO" : "IMAGE";
     const ins = await insights(type === "REEL" ? "ig-reel" : "ig-post", `/${m.id}/insights`, ["reach", "views", "saved", "shares", "total_interactions"], {}, token);
@@ -173,69 +241,71 @@ async function syncInstagram(acc: SocialAccount, token: string, days: number) {
       create: { accountId: acc.id, externalId: m.id, ...data },
       update: data,
     });
-  }
+  });
+}
+
+async function syncInstagram(acc: SocialAccount, token: string, days: number) {
+  const today = utcDay(new Date());
+  await igProfile(acc, token);
+  await igDaily(acc, token, new Date(today.getTime() - days * DAY), today);
+  await igMedia(acc, token);
 }
 
 // ---------- Facebook ----------
 
-async function syncFacebook(acc: SocialAccount, token: string, days: number) {
-  const id = acc.externalId;
-  const today = utcDay(new Date());
-  const page = await graphGet<{ followers_count?: number; fan_count?: number }>(`/${id}`, {
+async function fbProfile(acc: SocialAccount, token: string) {
+  const page = await graphGet<{ followers_count?: number; fan_count?: number }>(`/${acc.externalId}`, {
     fields: "followers_count,fan_count",
     access_token: token,
   });
   const followers = page.followers_count ?? page.fan_count;
+  const today = utcDay(new Date());
   await db.accountMetric.upsert({
     where: { accountId_date: { accountId: acc.id, date: today } },
     create: { accountId: acc.id, date: today, followers },
     update: { followers },
   });
+}
 
+const FB_FIELDS: Record<string, keyof Daily> = {
+  page_media_view: "views",
+  page_total_media_view_unique: "reach",
+  page_impressions_unique: "reach",
+  page_post_engagements: "interactions",
+  page_views_total: "profileViews",
+  page_daily_follows_unique: "followsGained",
+  page_daily_unfollows_unique: "followsLost",
+};
+
+// Números por dia entre "since" (inclusive) e "until" (exclusive), em pedidos de até 90 dias.
+async function fbDaily(acc: SocialAccount, token: string, since: Date, until: Date) {
   const byDay = new Map<number, Daily>();
-  const since = new Date(today.getTime() - days * DAY);
-  const fields: Record<string, keyof Daily> = {
-    page_media_view: "views",
-    page_total_media_view_unique: "reach",
-    page_impressions_unique: "reach",
-    page_post_engagements: "interactions",
-    page_views_total: "profileViews",
-    page_daily_follows_unique: "followsGained",
-    page_daily_unfollows_unique: "followsLost",
-  };
-  const series = await insights("fb-account", `/${id}/insights`, Object.keys(fields), {
-    period: "day",
-    since: unix(since),
-    until: unix(today),
-  }, token);
-  // page_total_media_view_unique (atual) tem prioridade sobre page_impressions_unique (antiga).
-  const old = (x: Series) => (x.name === "page_impressions_unique" ? 0 : 1);
-  series.sort((a, b) => old(a) - old(b));
-  for (const s of series) {
-    const field = fields[s.name];
-    if (!field) continue;
-    for (const v of s.values ?? []) put(byDay, dayFromEnd(v.end_time), field, num(v.value));
-  }
-  // Reconstrói o total de seguidores dos dias anteriores a partir de ganhos e perdas.
-  if (followers !== undefined) {
-    const known = await db.accountMetric.findMany({
-      where: { accountId: acc.id, date: { gte: since }, followers: { not: null } },
-      select: { date: true },
-    });
-    const hasReal = new Set(known.map((k) => k.date.getTime()));
-    let running = followers;
-    for (let i = 1; i <= days; i++) {
-      const t = today.getTime() - i * DAY;
-      if (i > 1) {
-        const next = byDay.get(t + DAY);
-        if (next?.followsGained === undefined || next.followsLost === undefined) break;
-        running -= next.followsGained - next.followsLost;
+  for (let ws = since.getTime(); ws < until.getTime(); ws += FB_WINDOW_DAYS * DAY) {
+    const we = Math.min(ws + FB_WINDOW_DAYS * DAY, until.getTime());
+    const series = await insights("fb-account", `/${acc.externalId}/insights`, Object.keys(FB_FIELDS), {
+      period: "day",
+      since: unix(new Date(ws)),
+      until: unix(new Date(we)),
+    }, token);
+    // page_total_media_view_unique (atual) tem prioridade sobre page_impressions_unique (antiga).
+    const legacy = (x: Series) => (x.name === "page_impressions_unique" ? 0 : 1);
+    series.sort((a, b) => legacy(a) - legacy(b));
+    for (const s of series) {
+      const field = FB_FIELDS[s.name];
+      if (!field) continue;
+      for (const v of s.values ?? []) {
+        const d = dayFromEnd(v.end_time);
+        if (d.getTime() < ws || d.getTime() >= we) continue;
+        put(byDay, d, field, num(v.value));
       }
-      if (!hasReal.has(t)) put(byDay, new Date(t), "followers", running);
     }
   }
   await saveDaily(acc.id, byDay);
+  // Reconstrói o total de seguidores dos dias anteriores a partir de ganhos e perdas.
+  await rebuildFollowers(acc.id, since, until);
+}
 
+async function fbPosts(acc: SocialAccount, token: string, since?: Date) {
   type FbPost = {
     id: string;
     message?: string;
@@ -247,13 +317,23 @@ async function syncFacebook(acc: SocialAccount, token: string, days: number) {
     reactions?: { summary?: { total_count: number } };
     comments?: { summary?: { total_count: number } };
   };
-  const posts = await graphGet<{ data: FbPost[] }>(`/${id}/published_posts`, {
+  type Page = { data: FbPost[]; paging?: { next?: string } };
+  const all: FbPost[] = [];
+  let page = await graphGet<Page>(`/${acc.externalId}/published_posts`, {
     fields:
       "id,message,created_time,permalink_url,full_picture,status_type,shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)",
     limit: String(MAX_POSTS),
+    ...(since ? { since: unix(since) } : {}),
     access_token: token,
   });
-  for (const p of posts.data ?? []) {
+  for (;;) {
+    const items = page.data ?? [];
+    all.push(...items.filter((p) => !since || new Date(p.created_time) >= since));
+    const last = items[items.length - 1];
+    if (!since || !page.paging?.next || !last || new Date(last.created_time) < since) break;
+    page = await graphGet<Page>(page.paging.next, {});
+  }
+  await inChunks(all, 5, async (p) => {
     const ins = await insights("fb-post", `/${p.id}/insights`, ["post_total_media_view_unique", "post_impressions_unique", "post_media_view", "post_clicks"], {}, token);
     const val = (n: string) => num(ins.find((s) => s.name === n)?.values?.[0]?.value);
     const likes = p.reactions?.summary?.total_count;
@@ -277,12 +357,19 @@ async function syncFacebook(acc: SocialAccount, token: string, days: number) {
       create: { accountId: acc.id, externalId: p.id, ...data },
       update: data,
     });
-  }
+  });
+}
+
+async function syncFacebook(acc: SocialAccount, token: string, days: number) {
+  const today = utcDay(new Date());
+  await fbProfile(acc, token);
+  await fbDaily(acc, token, new Date(today.getTime() - days * DAY), today);
+  await fbPosts(acc, token);
 }
 
 // ---------- YouTube ----------
 
-async function syncYouTube(acc: SocialAccount, refreshToken: string, days: number) {
+async function syncYouTube(acc: SocialAccount, refreshToken: string, days: number, opts: { posts?: boolean } = {}) {
   const token = await accessToken(refreshToken);
   const today = utcDay(new Date());
   const channel = (await myChannels(token)).find((c) => c.id === acc.externalId);
@@ -325,7 +412,7 @@ async function syncYouTube(acc: SocialAccount, refreshToken: string, days: numbe
   await saveDaily(acc.id, byDay);
 
   const uploads = channel.contentDetails?.relatedPlaylists?.uploads ?? acc.parentExternalId;
-  if (uploads) {
+  if (uploads && opts.posts !== false) {
     for (const v of await recentVideos(uploads, token)) {
       const likes = v.statistics?.likeCount ? Number(v.statistics.likeCount) : null;
       const comments = v.statistics?.commentCount ? Number(v.statistics.commentCount) : null;
@@ -375,11 +462,113 @@ export async function syncBrand(brandId: string) {
   for (const a of accounts) await syncAccount(a.id);
 }
 
-// Chamado pelo agendador: atualiza contas sem coleta nas últimas 6 horas.
+// ---------- Histórico longo ("Este ano") ----------
+// Busca em etapas, da data mais recente para a mais antiga, e guarda até onde chegou
+// (historyFrom). Se o servidor reiniciar ou a Meta limitar as chamadas, continua depois
+// de onde parou, pelo agendador.
+
+const historyRunning = new Set<string>();
+
+export function yearStart(now = new Date()) {
+  return new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
+}
+
+async function historyStep(accountId: string): Promise<boolean> {
+  const acc = await db.socialAccount.findUnique({ where: { id: accountId } });
+  if (!acc?.historyWanted) return false;
+  const wanted = utcDay(acc.historyWanted);
+  if (acc.historyFrom && acc.historyFrom.getTime() <= wanted.getTime()) return false;
+  const token = decrypt(acc.accessToken);
+  const today = utcDay(new Date());
+
+  if (acc.network === "YOUTUBE") {
+    // O YouTube Analytics entrega o período inteiro de uma vez.
+    const days = Math.round((today.getTime() - wanted.getTime()) / DAY);
+    await syncYouTube(acc, token, days, { posts: false });
+    await db.socialAccount.update({ where: { id: acc.id }, data: { historyFrom: wanted } });
+    return false;
+  }
+
+  if (!acc.historyFrom) {
+    // 1ª etapa: total de hoje e todas as publicações desde a data pedida.
+    if (acc.network === "INSTAGRAM") {
+      await igProfile(acc, token);
+      await igMedia(acc, token, wanted);
+    } else {
+      await fbProfile(acc, token);
+      await fbPosts(acc, token, wanted);
+    }
+    await db.socialAccount.update({ where: { id: acc.id }, data: { historyFrom: today } });
+    return true;
+  }
+
+  // Etapas seguintes: um bloco de dias por vez, voltando no tempo.
+  const end = utcDay(acc.historyFrom);
+  const windowDays = acc.network === "INSTAGRAM" ? IG_WINDOW_DAYS : FB_WINDOW_DAYS;
+  const start = new Date(Math.max(wanted.getTime(), end.getTime() - windowDays * DAY));
+  if (acc.network === "INSTAGRAM") await igDaily(acc, token, start, end);
+  // No Facebook, fbDaily liga o bloco novo ao já guardado (seguidores do dia "end" vêm do bloco anterior).
+  else await fbDaily(acc, token, start, end);
+  await db.socialAccount.update({ where: { id: acc.id }, data: { historyFrom: start } });
+  return start.getTime() > wanted.getTime();
+}
+
+export async function runHistory(accountId: string) {
+  if (historyRunning.has(accountId)) return;
+  historyRunning.add(accountId);
+  try {
+    while (await historyStep(accountId)) {
+      /* próxima etapa */
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const acc = await db.socialAccount.findUnique({ where: { id: accountId }, select: { name: true } });
+    console.error(`[histórico] ${acc?.name}:`, msg);
+    // Limite de chamadas: só espera e o agendador continua depois, sem mostrar erro.
+    if (!isRateLimit(err)) {
+      await db.socialAccount.update({ where: { id: accountId }, data: { metricsError: `Histórico do ano: ${msg}`.slice(0, 500) } });
+    }
+  } finally {
+    historyRunning.delete(accountId);
+  }
+}
+
+export function isHistoryRunning(accountId: string) {
+  return historyRunning.has(accountId);
+}
+
+// Pede o histórico desde "from" para as contas da marca e começa a buscar em segundo plano.
+export async function requestHistory(brandId: string, from: Date) {
+  const accounts = await db.socialAccount.findMany({ where: { brandId } });
+  const pending: string[] = [];
+  for (const a of accounts) {
+    const wanted = a.historyWanted && a.historyWanted <= from ? a.historyWanted : from;
+    if (a.historyFrom && a.historyFrom <= wanted) continue;
+    await db.socialAccount.update({ where: { id: a.id }, data: { historyWanted: wanted, metricsError: null } });
+    pending.push(a.id);
+  }
+  // Não espera: pode levar alguns minutos. A tela mostra o andamento.
+  void (async () => {
+    for (const id of pending) await runHistory(id);
+  })();
+  return pending.length;
+}
+
+async function continueHistories() {
+  const accounts = await db.socialAccount.findMany({ where: { historyWanted: { not: null } } });
+  for (const a of accounts) {
+    if (a.historyFrom && a.historyWanted && a.historyFrom <= a.historyWanted) continue;
+    await runHistory(a.id);
+  }
+}
+
+// Chamado pelo agendador: atualiza contas sem coleta nas últimas 6 horas
+// e continua históricos longos que ficaram pela metade.
 export async function syncStaleAccounts() {
   const stale = await db.socialAccount.findMany({
     where: { OR: [{ metricsSyncedAt: null }, { metricsSyncedAt: { lt: new Date(Date.now() - SYNC_EVERY_MS) } }] },
     select: { id: true },
   });
   for (const a of stale) await syncAccount(a.id);
+  await continueHistories();
 }

@@ -7,13 +7,20 @@ import { db } from "@/lib/db";
 export async function GET(req: NextRequest, { params }: { params: Promise<{ brandId: string }> }) {
   const { brandId } = await params;
   const { brand } = await requireBrand(brandId);
-  const days = Math.min(365, Math.max(1, Number(req.nextUrl.searchParams.get("days")) || 30));
+  const daysParam = req.nextUrl.searchParams.get("days");
+  const now = new Date();
+  // "ano" = desde 1º de janeiro do ano atual.
+  const since =
+    daysParam === "ano"
+      ? new Date(Date.UTC(now.getUTCFullYear(), 0, 1))
+      : new Date(now.getTime() - Math.min(366, Math.max(1, Number(daysParam) || 30)) * 86_400_000);
+  const days = daysParam === "ano" ? String(now.getUTCFullYear()) : `${Math.round((now.getTime() - since.getTime()) / 86_400_000)}dias`;
   const netParam = req.nextUrl.searchParams.get("net");
   const net = netParam === "FACEBOOK" || netParam === "INSTAGRAM" || netParam === "YOUTUBE" ? (netParam as Network) : undefined;
   const items = await db.contentItem.findMany({
     where: {
       account: { brandId, ...(net ? { network: net } : {}) },
-      publishedAt: { gte: new Date(Date.now() - days * 86_400_000) },
+      publishedAt: { gte: since },
     },
     include: { account: true },
     orderBy: { publishedAt: "desc" },
@@ -44,7 +51,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ bran
   return new Response(csv, {
     headers: {
       "content-type": "text/csv; charset=utf-8",
-      "content-disposition": `attachment; filename="socialhub-publicacoes-${days}dias.csv"`,
+      "content-disposition": `attachment; filename="socialhub-publicacoes-${days}.csv"`,
     },
   });
 }

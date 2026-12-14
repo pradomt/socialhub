@@ -236,6 +236,14 @@ export async function retryPost(brandId: string, postId: string) {
 }
 
 // Busca agora as métricas de todas as contas da marca (botão "Atualizar" do Resumo).
+// "Este ano": busca o histórico desde 1º de janeiro em segundo plano.
+export async function requestYearHistory(brandId: string) {
+  await requireBrand(brandId);
+  const { requestHistory, yearStart } = await import("@/lib/metrics");
+  await requestHistory(brandId, yearStart());
+  revalidatePath(`/dashboard/brands/${brandId}/overview`);
+}
+
 export async function refreshMetrics(brandId: string) {
   await requireBrand(brandId);
   const { syncBrand } = await import("@/lib/metrics");

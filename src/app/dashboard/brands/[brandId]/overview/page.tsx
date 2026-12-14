@@ -5,8 +5,9 @@ import { db } from "@/lib/db";
 import { formatDateTime } from "@/lib/time";
 import { AccountAvatar, NET_COLOR, networkLabel } from "../ui";
 import { DailyChart, type ChartSeries } from "./chart";
-import { PERIODS, loadOverview, type SortKey } from "./data";
-import { RefreshButton } from "./refresh";
+import { yearStart } from "@/lib/metrics";
+import { PERIODS, loadOverview, parsePeriod, type SortKey } from "./data";
+import { AutoReload, RefreshButton, YearButton } from "./refresh";
 
 type SP = { days?: string; net?: string; sort?: string };
 
@@ -22,15 +23,20 @@ const TYPE_LABEL: Record<string, string> = {
 
 const fmt = (n: number | null | undefined) => (n === null || n === undefined ? "–" : n.toLocaleString("pt-BR"));
 
-function Delta({ value, prev, absolute }: { value: number | null; prev: number | null; absolute?: number | null }) {
+const dm = (key: string) => `${key.slice(8, 10)}/${key.slice(5, 7)}`;
+
+function Delta({ value, prev, absolute, late }: { value: number | null; prev: number | null; absolute?: number | null; late?: string | null }) {
   if (absolute !== undefined) {
     if (absolute === null) return null;
     const cls = absolute > 0 ? "text-green-700" : absolute < 0 ? "text-red-700" : "text-slate-500";
     return (
-      <span className={`text-xs font-medium ${cls}`}>
-        {absolute > 0 ? "▲ +" : absolute < 0 ? "▼ " : ""}
-        {fmt(absolute)} no período
-      </span>
+      <>
+        <span className={`text-xs font-medium ${cls}`}>
+          {absolute > 0 ? "▲ +" : absolute < 0 ? "▼ " : ""}
+          {fmt(absolute)} no período
+        </span>
+        {late && <span className="block text-xs text-slate-400">{late}</span>}
+      </>
     );
   }
   if (value === null || prev === null) return <span className="text-xs text-slate-400" title="A comparação aparece quando houver histórico guardado do período anterior">sem histórico para comparar</span>;
@@ -68,18 +74,19 @@ export default async function OverviewPage({
   const { brandId } = await params;
   const sp = await searchParams;
   const { brand } = await requireBrand(brandId);
-  const days = PERIODS.includes(Number(sp.days) as 7) ? Number(sp.days) : 30;
+  const period = parsePeriod(sp.days);
+  const days = String(period);
   const net = sp.net === "FACEBOOK" || sp.net === "INSTAGRAM" || sp.net === "YOUTUBE" ? (sp.net as Network) : null;
   const sort: SortKey = sp.sort === "views" || sp.sort === "reach" ? sp.sort : "interactions";
   const base = `/dashboard/brands/${brandId}/overview`;
   const href = (p: Partial<SP>) => {
     const q = new URLSearchParams();
-    const merged = { days: String(days), net: net ?? "", sort, ...p };
+    const merged = { days, net: net ?? "", sort, ...p };
     for (const [k, v] of Object.entries(merged)) if (v) q.set(k, v);
     return `${base}?${q}`;
   };
 
-  const data = await loadOverview(brandId, days, net, sort);
+  const data = await loadOverview(brandId, period, net, sort);
   const tz = brand.timezone;
   const now = new Date();
   const [upcoming, failed] = await Promise.all([
@@ -97,6 +104,18 @@ export default async function OverviewPage({
   ]);
   const accountIssues = data.accounts.filter((a) => a.metricsError);
 
+  // "Este ano": situação da busca do histórico desde 1º de janeiro, por conta.
+  const jan1 = yearStart();
+  const year = jan1.getUTCFullYear();
+  const history = data.accounts.map((a) => {
+    const asked = !!a.historyWanted && a.historyWanted.getTime() <= jan1.getTime();
+    const done = asked && !!a.historyFrom && a.historyFrom.getTime() <= a.historyWanted!.getTime();
+    return { account: a, state: done ? "done" : asked ? "running" : "missing" } as const;
+  });
+  const historyMissing = history.some((h) => h.state === "missing");
+  const historyRunning = history.filter((h) => h.state === "running");
+  const hasInstagram = data.networks.includes("INSTAGRAM");
+
   if (!data.accounts.length) {
     return (
       <div className="rounded-xl border bg-white p-8 text-center">
@@ -112,7 +131,25 @@ export default async function OverviewPage({
     data.networks.map((n) => ({ name: networkLabel(n), color: NET_COLOR[n], values: rec[n] }));
   const k = data.kpis;
   const cards = [
-    { label: "Seguidores", value: k.followers.value, delta: <Delta value={null} prev={null} absolute={k.followers.delta} />, perNet: k.followers.perNet },
+    {
+      label: "Seguidores",
+      value: k.followers.value,
+      delta: (
+        <Delta
+          value={null}
+          prev={null}
+          absolute={k.followers.delta}
+          late={
+            data.lateFollowers.length
+              ? data.lateFollowers.map((f) => `${networkLabel(f.network)}: só há dados desde ${dm(f.date!)}`).join(" · ")
+              : null
+          }
+        />
+      ),
+      perNet: k.followers.perNet,
+      // Seguidores: mostra "início → agora" por rede.
+      startPerNet: k.followers.startPerNet,
+    },
     { label: "Visualizações", value: k.views.value, delta: <Delta value={k.views.value} prev={k.views.prev} />, perNet: k.views.perNet },
     { label: "Interações", value: k.interactions.value, delta: <Delta value={k.interactions.value} prev={k.interactions.prev} />, perNet: k.interactions.perNet },
     { label: "Publicações", value: k.posts.value, delta: <Delta value={k.posts.value} prev={k.posts.prev} />, perNet: k.posts.perNet },
@@ -133,10 +170,13 @@ export default async function OverviewPage({
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex rounded-lg bg-slate-100 p-1">
           {PERIODS.map((p) => (
-            <Link key={p} href={href({ days: String(p) })} className={pill(p === days)}>
+            <Link key={p} href={href({ days: String(p) })} className={pill(p === period)}>
               {p} dias
             </Link>
           ))}
+          <Link href={href({ days: "ano" })} className={pill(period === "ano")} title={`De 01/01/${year} até hoje`}>
+            Este ano
+          </Link>
         </div>
         <div className="flex rounded-lg bg-slate-100 p-1">
           <Link href={href({ net: "" })} className={pill(!net)}>Todas</Link>
@@ -186,6 +226,58 @@ export default async function OverviewPage({
         </div>
       )}
 
+      {/* Este ano: histórico desde 1º de janeiro */}
+      {period === "ano" && (
+        <div className="space-y-2">
+          {historyMissing && historyRunning.length === 0 && (
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-900">
+              <p className="min-w-0 flex-1">
+                Para ver {year} completo, o SocialHub precisa buscar na Meta os dados desde 01/01/{year} (publicações, curtidas,
+                comentários e números por dia). Leva alguns minutos e roda em segundo plano.
+              </p>
+              <YearButton brandId={brandId} label={`Buscar dados desde 01/01/${year}`} />
+            </div>
+          )}
+          {historyRunning.length > 0 && (
+            <div className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-900">
+              <AutoReload />
+              <p className="font-medium">Buscando os dados de {year}… a tela atualiza sozinha.</p>
+              <ul className="mt-1 space-y-0.5 text-xs">
+                {history.map((h) => (
+                  <li key={h.account.id}>
+                    {h.account.name} ({networkLabel(h.account.network)}):{" "}
+                    {h.state === "done"
+                      ? "pronto"
+                      : h.state === "missing"
+                        ? "aguardando"
+                        : h.account.historyFrom
+                          ? `já tem desde ${dm(h.account.historyFrom.toISOString().slice(0, 10))}`
+                          : "buscando publicações…"}
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-1 text-xs text-indigo-700">Se a Meta limitar as consultas, o SocialHub continua sozinho mais tarde.</p>
+            </div>
+          )}
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+            <p className="font-medium">O que a Meta não entrega para o ano inteiro</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-4">
+              {hasInstagram && (
+                <li>
+                  <strong>Seguidores do Instagram:</strong> a Meta só guarda o histórico dos últimos 30 dias, então o número de
+                  seguidores em 01/01/{year} não existe na API. O ganho aparece a partir do primeiro dia guardado.
+                </li>
+              )}
+              <li>
+                <strong>Espectadores de lives:</strong> o Instagram não guarda os números da live depois que ela termina. No
+                Facebook, a live vira um vídeo e as visualizações dele entram nas publicações, mas o pico de pessoas assistindo
+                ao vivo não vem pela API. Para o relatório, anote esses números de cada live.
+              </li>
+            </ul>
+          </div>
+        </div>
+      )}
+
       {!data.hasData && (
         <div className="rounded-xl border border-dashed bg-white p-6 text-center text-sm text-slate-600">
           Ainda não há métricas guardadas. Clique em <strong>Buscar métricas</strong> para trazer os últimos 30 dias do
@@ -200,7 +292,7 @@ export default async function OverviewPage({
             <p className="text-sm text-slate-500">{c.label}</p>
             <p className="mt-1 text-2xl font-semibold text-slate-900">{fmt(c.value)}</p>
             <div className="mt-1">{c.delta}</div>
-            {data.networks.length > 1 && (
+            {(data.networks.length > 1 || ("startPerNet" in c && period === "ano")) && (
               <div className="mt-3 space-y-1 border-t pt-2">
                 {c.perNet.map((p) => (
                   <p key={p.network} className="flex items-center justify-between text-xs text-slate-600">
@@ -208,13 +300,41 @@ export default async function OverviewPage({
                       <span className="h-2 w-2 rounded-full" style={{ background: NET_COLOR[p.network] }} />
                       {networkLabel(p.network)}
                     </span>
-                    <span className="font-medium text-slate-800">{fmt(p.value)}</span>
+                    <span className="font-medium text-slate-800">
+                      {"startPerNet" in c && c.startPerNet
+                        ? (() => {
+                            const st = c.startPerNet.find((x) => x.network === p.network);
+                            return st?.value != null && st.value !== p.value ? (
+                              <span title={`Em ${dm(st.date!)}: ${fmt(st.value)}`}>
+                                <span className="font-normal text-slate-400">{fmt(st.value)} → </span>
+                                {fmt(p.value)}
+                              </span>
+                            ) : (
+                              fmt(p.value)
+                            );
+                          })()
+                        : fmt(p.value)}
+                    </span>
                   </p>
                 ))}
               </div>
             )}
           </div>
         ))}
+      </div>
+
+      {/* Totais das publicações do período */}
+      <div className="flex flex-wrap gap-x-6 gap-y-1 rounded-xl border bg-white px-4 py-3 text-sm text-slate-600">
+        <span>Nas publicações do período:</span>
+        <span>
+          <strong className="text-slate-900">{fmt(data.postTotals.likes)}</strong> curtidas/reações
+        </span>
+        <span>
+          <strong className="text-slate-900">{fmt(data.postTotals.comments)}</strong> comentários
+        </span>
+        <span>
+          <strong className="text-slate-900">{fmt(data.postTotals.shares)}</strong> compartilhamentos
+        </span>
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
