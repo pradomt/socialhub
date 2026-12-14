@@ -14,6 +14,7 @@ import {
 } from "@/lib/meta/publish";
 import { postVideoComment, setThumbnail, uploadVideo } from "@/lib/google/youtube";
 import type { MediaUrlFn, PublishImage } from "@/lib/meta/publish";
+import { isInstagramLoginToken } from "@/lib/meta/graph";
 import { publicMediaUrl } from "@/lib/public-media";
 import { readUpload } from "@/lib/storage";
 
@@ -78,7 +79,7 @@ export async function publishPost(postId: string) {
         externalId =
           acc.network === "FACEBOOK"
             ? await publishFacebookStory(acc.externalId, token, single, !!video)
-            : await publishInstagramStory(acc.externalId, token, single, !!video, await instagramUrlFn(acc, token), !!acc.parentExternalId);
+            : await publishInstagramStory(acc.externalId, token, single, !!video, await instagramUrlFn(acc, token), !isInstagramLoginToken(token));
       } else if (acc.network === "FACEBOOK") {
         externalId = video
           ? await publishFacebookVideo(acc.externalId, token, caption, video, target.kind === "REEL")
@@ -100,8 +101,8 @@ export async function publishPost(postId: string) {
             warnings.push(`A capa não foi aplicada: ${msg(err)}`);
           }
         }
-        // Login do Instagram (sem Página): o vídeo também vai por link público.
-        const videoUrl = video && !acc.parentExternalId ? await urlFor(video) : undefined;
+        // Só o login do Instagram (token "IG...") não aceita envio direto do vídeo: aí vai por link público.
+        const videoUrl = video && isInstagramLoginToken(token) ? await urlFor(video) : undefined;
         externalId = video
           ? await publishInstagramReel(acc.externalId, token, caption, video, coverUrl, videoUrl)
           : await publishToInstagram(acc.externalId, token, caption, images, urlFor);
@@ -131,8 +132,9 @@ export async function publishPost(postId: string) {
 
 // De onde o Instagram vai baixar as fotos (e, no login do Instagram, os vídeos):
 // - Instagram vinculado a uma Página: foto temporária na Página (funciona até no localhost).
-// - Login do Instagram: link público do próprio site (precisa do site no ar, APP_URL).
-//   Sem site no ar, as fotos usam uma Página do Facebook da mesma marca, se houver.
+// - Sem Página vinculada (login unificado ou do Instagram): link público do próprio site
+//   (precisa do site no ar, APP_URL). No localhost, as fotos passam por uma Página do
+//   Facebook da mesma marca, se houver. Vídeos com token da Meta vão por envio direto.
 async function instagramUrlFn(
   acc: { brandId: string; parentExternalId: string | null },
   token: string,
@@ -147,8 +149,8 @@ async function instagramUrlFn(
     if (url) return url;
     if (page && m.type.startsWith("image/")) return publicImageUrl(page.externalId, decrypt(page.accessToken), m);
     throw new Error(
-      "Este Instagram foi conectado pelo login do Instagram: ele baixa a mídia de um link público. " +
-        "Publique pelo site no ar (APP_URL com o domínio), não pelo localhost.",
+      "Este Instagram não tem Página vinculada, e o Instagram baixa as fotos de um link público. " +
+        "No localhost, conecte também a Página do Facebook desta marca (as fotos passam por ela), ou publique pelo site no ar.",
     );
   };
 }
