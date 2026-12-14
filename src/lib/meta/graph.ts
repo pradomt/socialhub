@@ -3,22 +3,45 @@ import "server-only";
 const VERSION = process.env.META_GRAPH_VERSION || "v23.0";
 // META_GRAPH_URL só é usado em testes, para apontar para um servidor falso.
 export const GRAPH = process.env.META_GRAPH_URL || `https://graph.facebook.com/${VERSION}`;
+// Contas do Instagram conectadas pelo login do Instagram (sem Página do Facebook)
+// usam outro endereço da API. INSTAGRAM_GRAPH_URL só é usado em testes.
+export const IG_GRAPH = process.env.INSTAGRAM_GRAPH_URL || `https://graph.instagram.com/${VERSION}`;
 
-// Permissões pedidas no login da Meta. Em modo desenvolvimento funcionam
+// Tokens do login do Instagram começam com "IG" (os da Meta/Facebook começam com "EAA").
+// Assim todas as chamadas (publicar, comentar, métricas) vão para o endereço certo.
+export function isInstagramLoginToken(token: string | undefined | null) {
+  return !!token && token.startsWith("IG");
+}
+
+function baseFor(token: string | undefined | null) {
+  return isInstagramLoginToken(token) ? IG_GRAPH : GRAPH;
+}
+
+// Permissões pedidas no login do Facebook. Em modo desenvolvimento funcionam
 // para quem tem papel no app (admin/desenvolvedor/testador), sem App Review.
-export const META_SCOPES = [
+// "facebook": só as Páginas. "instagram": o Instagram vinculado a uma Página
+// (o jeito antigo, que precisa do mesmo login para a Página e o Instagram).
+export const FACEBOOK_SCOPES = [
   "pages_show_list",
   "pages_read_engagement",
   "pages_manage_posts",
   "read_insights",
   "business_management",
+  // Para publicar o "primeiro comentário".
+  "pages_manage_engagement",
+  "pages_read_user_content", // dependência de pages_manage_engagement
+];
+
+export const IG_VIA_PAGE_SCOPES = [
+  "pages_show_list",
+  "pages_read_engagement",
+  // Para subir a imagem temporária na Página (o Instagram precisa de uma URL pública).
+  "pages_manage_posts",
+  "business_management",
   "instagram_basic",
   "instagram_content_publish",
   "instagram_manage_insights",
-  // Para publicar o "primeiro comentário".
   "instagram_manage_comments",
-  "pages_manage_engagement",
-  "pages_read_user_content", // dependência de pages_manage_engagement
 ];
 
 export function metaConfig() {
@@ -30,7 +53,7 @@ export function metaConfig() {
 }
 
 export async function graphGet<T>(path: string, params: Record<string, string>): Promise<T> {
-  const url = new URL(path.startsWith("http") ? path : `${GRAPH}${path}`);
+  const url = new URL(path.startsWith("http") ? path : `${baseFor(params.access_token)}${path}`);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
   const res = await fetch(url, { cache: "no-store" });
   const json = await res.json();
@@ -42,7 +65,8 @@ export async function graphGet<T>(path: string, params: Record<string, string>):
 
 // POST na Graph API. Aceita campos simples ou um FormData (para upload de arquivo).
 export async function graphPost<T>(path: string, body: Record<string, string> | FormData): Promise<T> {
-  const res = await fetch(`${GRAPH}${path}`, {
+  const token = body instanceof FormData ? String(body.get("access_token") ?? "") : body.access_token;
+  const res = await fetch(`${baseFor(token)}${path}`, {
     method: "POST",
     body: body instanceof FormData ? body : new URLSearchParams(body),
     cache: "no-store",
@@ -82,12 +106,12 @@ export async function exchangeCodeForUserToken(code: string) {
 
 // Lista as Páginas do usuário e o Instagram profissional vinculado a cada uma.
 // Os tokens de Página obtidos a partir de um token de usuário longo não expiram.
-export async function listPages(userToken: string): Promise<MetaPage[]> {
+export async function listPages(userToken: string, withInstagram = true): Promise<MetaPage[]> {
   const pages: MetaPage[] = [];
   let next: string | undefined = `${GRAPH}/me/accounts`;
   let params: Record<string, string> = {
     access_token: userToken,
-    fields: "id,name,access_token,picture{url},instagram_business_account{id,username,profile_picture_url}",
+    fields: `id,name,access_token,picture{url}${withInstagram ? ",instagram_business_account{id,username,profile_picture_url}" : ""}`,
     limit: "100",
   };
   while (next) {

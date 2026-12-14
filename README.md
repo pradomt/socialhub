@@ -36,8 +36,9 @@ O agendador roda junto com o site: enquanto `npm run dev` estiver aberto, os pos
 ### Como funciona a publicação
 
 - **Facebook:** texto puro vai para o feed. Uma imagem vira foto, e várias imagens viram um post com todas.
-- **Instagram:** a API exige uma URL pública da imagem. Como o site pode rodar em `localhost`, a imagem é
-  enviada antes para a Página vinculada, sem publicar, e o Instagram usa o endereço gerado pelo Facebook.
+- **Instagram:** a API exige uma URL pública da imagem. No Instagram vinculado a uma Página, a imagem é
+  enviada antes para a Página, sem publicar, e o Instagram usa o endereço gerado pelo Facebook (funciona no
+  `localhost`). No Instagram conectado pelo login do Instagram, o site gera um link público temporário.
   Com 2 a 10 imagens, vira carrossel.
 - **Vídeo:** um vídeo vira Reel no Instagram (upload "resumable") e Reel ou vídeo no feed do Facebook.
 - **Primeiro comentário:** exige as permissões `instagram_manage_comments` e `pages_manage_engagement` no app da Meta.
@@ -52,7 +53,26 @@ desenvolvimento não precisa de análise da Meta, basta ter papel no app):
 - **Instagram (configuração com login do Facebook):** `instagram_basic`, `instagram_content_publish`,
   `instagram_manage_insights`, `instagram_manage_comments`
 
-Depois de mudar permissões, clique em **Atualizar conexão** na aba Contas da marca.
+### Conectar Instagram sem Página (login do Instagram)
+
+O botão **Conectar Instagram** usa a "API do Instagram com login do Instagram", que não precisa de Página do
+Facebook e aceita contas de outros donos. No mesmo app da Meta:
+
+1. **Casos de uso** → Instagram → **Configuração da API com login do Instagram**. Adicione as permissões
+   `instagram_business_basic`, `instagram_business_content_publish`, `instagram_business_manage_comments` e
+   `instagram_business_manage_insights`.
+2. Na mesma tela, em **Configurar o login comercial do Instagram**, cadastre o URI de redirecionamento
+   `https://SEU-DOMINIO/api/instagram/callback` (o Instagram exige https).
+3. Copie o **ID do app do Instagram** e a **Chave secreta do app do Instagram** (são diferentes dos da Meta) para
+   `INSTAGRAM_APP_ID` e `INSTAGRAM_APP_SECRET` no `.env`.
+4. Em modo desenvolvimento: **Funções do app** → **Testadores do Instagram** → adicione o @ da conta. Depois, no
+   Instagram dessa conta: Configurações → Apps e sites → Convites de testador → Aceitar.
+
+Contas conectadas assim recebem as fotos e vídeos por um link público e temporário do próprio site
+(`/api/public-media/...`), então a publicação funciona com o site no ar (APP_URL com o domínio). O acesso
+vale 60 dias e é renovado sozinho pelo agendador.
+
+Depois de mudar permissões, conecte de novo na aba Contas da marca.
 
 ## Estrutura
 

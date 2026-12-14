@@ -13,6 +13,8 @@ import {
   setFacebookVideoThumbnail,
 } from "@/lib/meta/publish";
 import { postVideoComment, setThumbnail, uploadVideo } from "@/lib/google/youtube";
+import type { MediaUrlFn, PublishImage } from "@/lib/meta/publish";
+import { publicMediaUrl } from "@/lib/public-media";
 import { readUpload } from "@/lib/storage";
 
 // Publica um post em todas as contas de destino que ainda não foram publicadas.
@@ -28,7 +30,7 @@ export async function publishPost(postId: string) {
     where: { id: postId },
     include: { media: { orderBy: { position: "asc" } }, targets: { include: { account: true } } },
   });
-  const files = await Promise.all(post.media.map(async (m) => ({ kind: m.type, ...(await readUpload(m.url)) })));
+  const files = await Promise.all(post.media.map(async (m) => ({ kind: m.type, key: m.url, ...(await readUpload(m.url)) })));
   const video = files.find((f) => f.kind === "VIDEO");
   const images = files.filter((f) => f.kind === "IMAGE");
 
@@ -41,7 +43,7 @@ export async function publishPost(postId: string) {
     const comment = target.firstComment ?? post.firstComment;
     const warnings: string[] = [];
     try {
-      const cover = video && target.coverUrl ? await readUpload(target.coverUrl) : null;
+      const cover = video && target.coverUrl ? { key: target.coverUrl, ...(await readUpload(target.coverUrl)) } : null;
       const token = decrypt(acc.accessToken);
       let externalId: string;
       const single = video ?? images[0];
@@ -76,7 +78,7 @@ export async function publishPost(postId: string) {
         externalId =
           acc.network === "FACEBOOK"
             ? await publishFacebookStory(acc.externalId, token, single, !!video)
-            : await publishInstagramStory(acc.externalId, acc.parentExternalId ?? "", token, single, !!video);
+            : await publishInstagramStory(acc.externalId, token, single, !!video, await instagramUrlFn(acc, token), !!acc.parentExternalId);
       } else if (acc.network === "FACEBOOK") {
         externalId = video
           ? await publishFacebookVideo(acc.externalId, token, caption, video, target.kind === "REEL")
@@ -89,17 +91,20 @@ export async function publishPost(postId: string) {
           }
         }
       } else {
+        const urlFor = await instagramUrlFn(acc, token);
         let coverUrl: string | undefined;
         if (video && cover) {
           try {
-            coverUrl = await publicImageUrl(acc.parentExternalId ?? "", token, cover);
+            coverUrl = await urlFor(cover);
           } catch (err) {
             warnings.push(`A capa não foi aplicada: ${msg(err)}`);
           }
         }
+        // Login do Instagram (sem Página): o vídeo também vai por link público.
+        const videoUrl = video && !acc.parentExternalId ? await urlFor(video) : undefined;
         externalId = video
-          ? await publishInstagramReel(acc.externalId, token, caption, video, coverUrl)
-          : await publishToInstagram(acc.externalId, acc.parentExternalId ?? "", token, caption, images);
+          ? await publishInstagramReel(acc.externalId, token, caption, video, coverUrl, videoUrl)
+          : await publishToInstagram(acc.externalId, token, caption, images, urlFor);
       }
       // Stories não aceitam comentários.
       if (comment && target.kind !== "STORY" && acc.network !== "YOUTUBE") {
@@ -122,6 +127,30 @@ export async function publishPost(postId: string) {
     }
   }
   await db.post.update({ where: { id: postId }, data: { status: failed ? "FAILED" : "PUBLISHED" } });
+}
+
+// De onde o Instagram vai baixar as fotos (e, no login do Instagram, os vídeos):
+// - Instagram vinculado a uma Página: foto temporária na Página (funciona até no localhost).
+// - Login do Instagram: link público do próprio site (precisa do site no ar, APP_URL).
+//   Sem site no ar, as fotos usam uma Página do Facebook da mesma marca, se houver.
+async function instagramUrlFn(
+  acc: { brandId: string; parentExternalId: string | null },
+  token: string,
+): Promise<MediaUrlFn> {
+  if (acc.parentExternalId) {
+    const pageId = acc.parentExternalId;
+    return (m) => publicImageUrl(pageId, token, m);
+  }
+  const page = await db.socialAccount.findFirst({ where: { brandId: acc.brandId, network: "FACEBOOK" } });
+  return async (m: PublishImage) => {
+    const url = m.key ? await publicMediaUrl(m.key) : null;
+    if (url) return url;
+    if (page && m.type.startsWith("image/")) return publicImageUrl(page.externalId, decrypt(page.accessToken), m);
+    throw new Error(
+      "Este Instagram foi conectado pelo login do Instagram: ele baixa a mídia de um link público. " +
+        "Publique pelo site no ar (APP_URL com o domínio), não pelo localhost.",
+    );
+  };
 }
 
 function msg(err: unknown) {

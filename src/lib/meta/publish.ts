@@ -1,7 +1,11 @@
 import "server-only";
 import { graphGet, graphPost } from "./graph";
 
-export type PublishImage = { data: Buffer; type: string };
+// key: caminho do arquivo enviado (usado para gerar o link público, quando preciso).
+export type PublishImage = { data: Buffer; type: string; key?: string };
+
+// Gera a URL pública de onde o Instagram baixa a foto ou o vídeo.
+export type MediaUrlFn = (media: PublishImage) => Promise<string>;
 
 async function uploadPagePhoto(pageId: string, token: string, img: PublishImage, extra: Record<string, string>) {
   const form = new FormData();
@@ -62,14 +66,14 @@ async function waitContainer(id: string, token: string, attempts = 20) {
 // Publica no Instagram profissional. Retorna o id da mídia publicada.
 export async function publishToInstagram(
   igId: string,
-  pageId: string,
   token: string,
   caption: string,
   images: PublishImage[],
+  urlFor: MediaUrlFn,
 ) {
   if (images.length === 0) throw new Error("O Instagram exige pelo menos uma imagem");
   const urls: string[] = [];
-  for (const img of images) urls.push(await publicImageUrl(pageId, token, img));
+  for (const img of images) urls.push(await urlFor(img));
 
   let creationId: string;
   if (urls.length === 1) {
@@ -149,19 +153,36 @@ export async function publishFacebookVideo(
   return start.video_id;
 }
 
-// Reel no Instagram, com upload direto (não precisa de URL pública).
+// Reel no Instagram. Com o token da Página: upload direto (não precisa de URL pública).
+// Com o login do Instagram: o Instagram baixa o vídeo de videoUrl (link público).
 // coverUrl: endereço público da imagem de capa (opcional).
-export async function publishInstagramReel(igId: string, token: string, caption: string, video: PublishVideo, coverUrl?: string) {
-  const container = await graphPost<{ id: string; uri: string }>(`/${igId}/media`, {
-    access_token: token,
-    media_type: "REELS",
-    upload_type: "resumable",
-    caption,
-    ...(coverUrl ? { cover_url: coverUrl } : {}),
-  });
-  await uploadBinary(container.uri, token, video);
-  await waitContainer(container.id, token, 60); // vídeos podem levar alguns minutos
-  return (await graphPost<{ id: string }>(`/${igId}/media_publish`, { access_token: token, creation_id: container.id })).id;
+export async function publishInstagramReel(
+  igId: string,
+  token: string,
+  caption: string,
+  video: PublishVideo,
+  coverUrl?: string,
+  videoUrl?: string,
+) {
+  const cover: Record<string, string> = coverUrl ? { cover_url: coverUrl } : {};
+  let containerId: string;
+  if (videoUrl) {
+    containerId = (
+      await graphPost<{ id: string }>(`/${igId}/media`, { access_token: token, media_type: "REELS", video_url: videoUrl, caption, ...cover })
+    ).id;
+  } else {
+    const container = await graphPost<{ id: string; uri: string }>(`/${igId}/media`, {
+      access_token: token,
+      media_type: "REELS",
+      upload_type: "resumable",
+      caption,
+      ...cover,
+    });
+    await uploadBinary(container.uri, token, video);
+    containerId = container.id;
+  }
+  await waitContainer(containerId, token, 60); // vídeos podem levar alguns minutos
+  return (await graphPost<{ id: string }>(`/${igId}/media_publish`, { access_token: token, creation_id: containerId })).id;
 }
 
 // Capa personalizada de um vídeo ou Reel da Página do Facebook.
@@ -178,16 +199,18 @@ export async function postComment(objectId: string, token: string, message: stri
   await graphPost(`/${objectId}/comments`, { access_token: token, message });
 }
 
-// Story no Instagram: uma imagem (via URL pública gerada pela Página) ou um vídeo (upload direto).
+// Story no Instagram: uma imagem (via URL pública) ou um vídeo (upload direto com o
+// token da Página, ou URL pública com o login do Instagram: directVideo = false).
 export async function publishInstagramStory(
   igId: string,
-  pageId: string,
   token: string,
   media: PublishImage,
   isVideo: boolean,
+  urlFor: MediaUrlFn,
+  directVideo: boolean,
 ) {
   let containerId: string;
-  if (isVideo) {
+  if (isVideo && directVideo) {
     const c = await graphPost<{ id: string; uri: string }>(`/${igId}/media`, {
       access_token: token,
       media_type: "STORIES",
@@ -195,12 +218,17 @@ export async function publishInstagramStory(
     });
     await uploadBinary(c.uri, token, media);
     containerId = c.id;
-    await waitContainer(containerId, token, 60);
   } else {
-    const url = await publicImageUrl(pageId, token, media);
-    containerId = (await graphPost<{ id: string }>(`/${igId}/media`, { access_token: token, media_type: "STORIES", image_url: url })).id;
-    await waitContainer(containerId, token);
+    const url = await urlFor(media);
+    containerId = (
+      await graphPost<{ id: string }>(`/${igId}/media`, {
+        access_token: token,
+        media_type: "STORIES",
+        [isVideo ? "video_url" : "image_url"]: url,
+      })
+    ).id;
   }
+  await waitContainer(containerId, token, isVideo ? 60 : 20);
   return (await graphPost<{ id: string }>(`/${igId}/media_publish`, { access_token: token, creation_id: containerId })).id;
 }
 
